@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2eddf">
+  <meta name="description" content="拍刻：支持分段与组首提醒的离线节拍器。48 BPM、四拍一组、14 组循环，在第 6、8、12、14 组第一拍叠加独立提醒音。">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="拍刻">
+  <title>拍刻 · 分段提醒节拍器</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="page-shell header-inner">
+      <a class="brand" href="#main" aria-label="拍刻 · 分段提醒节拍器，回到顶部">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="44" height="44">
+            <rect width="48" height="48" rx="15" fill="#143a30"/>
+            <path d="M17.5 36.5h13l-4-23h-5z" fill="none" stroke="#f7f1df" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M24 32.5 33.2 13" fill="none" stroke="#ffab73" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="33.2" cy="13" r="3.1" fill="#ffab73"/>
+            <path d="M14 36.5h20" fill="none" stroke="#f7f1df" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M19.2 28.5h9.6" fill="none" stroke="#f7f1df" stroke-width="1.5" stroke-linecap="round" opacity=".45"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <span class="brand-name">拍刻</span>
+          <span class="brand-sub">分段提醒节拍器</span>
+        </span>
+      </a>
+
+      <div class="header-actions">
+        <span class="storage-pill" id="storageStatus" data-state="ok" title="当前配置与模式库会自动保存在这台设备的浏览器中。">
+          <span id="storageStatusText">已保存在本机</span>
+        </span>
+        <button type="button" class="btn btn-save" id="topSaveBtn">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v6h8V4M8 20v-7h8v7"/></svg>
+          <span>保存模式</span>
+        </button>
+        <a class="btn btn-ghost" href="#library">
+          <span>模式库</span>
+          <span class="count-bubble" id="modeCountTop">0</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-shell" id="main">
+    <h1 class="sr-only">拍刻 · 支持分段与组首提醒的离线节拍器</h1>
+
+    <div class="main-content">
+      <!-- ============================= 速度与播放 ============================= -->
+      <section class="deck" aria-label="速度与播放控制">
+        <div class="deck-left">
+          <div class="deck-top">
+            <p class="eyebrow deck-eyebrow">METRONOME · 速度台</p>
+            <span class="tempo-term" id="tempoTerm">Largo · 广板</span>
+          </div>
+
+          <div class="tempo-line">
+            <button type="button" class="tempo-step" id="bpmDown" aria-label="减慢 1 BPM；按住 Shift 点击为减慢 5 BPM" title="减慢 1 BPM（Shift 点击 ±5）">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 12h12"/></svg>
+            </button>
+            <div class="bpm-readout">
+              <label class="sr-only" for="bpmInput">速度，每分钟拍数（BPM）</label>
+              <input class="bpm-input" id="bpmInput" type="number" min="20" max="300" step="1" inputmode="numeric" autocomplete="off" spellcheck="false" value="48">
+              <span class="bpm-unit">BPM</span>
+            </div>
+            <button type="button" class="tempo-step" id="bpmUp" aria-label="加快 1 BPM；按住 Shift 点击为加快 5 BPM" title="加快 1 BPM（Shift 点击 ±5）">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>
+            </button>
+          </div>
+
+          <div class="tempo-slider-wrap">
+            <label class="sr-only" for="bpmSlider">速度滑块（20 至 300 BPM）</label>
+            <input class="range deck-range" id="bpmSlider" type="range" min="20" max="300" step="1" value="48">
+            <div class="slider-scale" aria-hidden="true">
+              <span style="left:0%">20</span>
+              <span style="left:35.714%">120</span>
+              <span style="left:67.857%">210</span>
+              <span style="left:100%">300</span>
+            </div>
+          </div>
+
+          <div class="transport-row">
+            <button type="button" class="play-btn" id="playBtn" aria-pressed="false">
+              <span class="play-icon" id="playIcon" aria-hidden="true"></span>
+              <span id="playBtnText">开始练习</span>
+            </button>
+            <button type="button" class="tap-btn" id="tapBtn" title="连续点击，按最近几拍的平均间隔定速；快捷键 T">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 10V4.5a1.5 1.5 0 0 1 3 0V10"/><path d="M15 10V6a1.5 1.5 0 0 1 3 0v7.5c0 3.6-2.4 6.5-6 6.5h-1c-2.2 0-3.8-1-5-2.9L4 14.3a1.5 1.5 0 0 1 2.5-1.7L9 15"/></svg>
+              <span>打拍定速</span>
+              <kbd>T</kbd>
+            </button>
+            <span class="transport-meta" id="transportMeta">整轮 14 组 · 约 1 分 10 秒</span>
+          </div>
+
+          <div class="deck-hint" role="group" aria-label="键盘操作提示">
+            <span><kbd>Space</kbd> 开始 / 停止</span>
+            <span><kbd>↑</kbd><kbd>↓</kbd> 调 BPM</span>
+            <span><kbd>Shift</kbd> + <kbd>↑</kbd><kbd>↓</kbd> ±5</span>
+          </div>
+        </div>
+
+        <div class="deck-right" role="group" aria-label="当前节拍与循环位置">
+          <div class="live-panel" id="livePanel" data-tone="accent" data-alert="false" data-state="idle">
+            <div class="live-top">
+              <span class="live-status" id="liveStatus"><i aria-hidden="true"></i><span id="liveStatusText">准备就绪</span></span>
+              <span class="live-position" id="livePosition">第 1 段 · 第 1 / 14 组</span>
+            </div>
+
+            <div class="pulse-center">
+              <div class="pulse-stage" id="pulseStage">
+                <span class="pulse-ring ring-a" id="pulseRing" aria-hidden="true"></span>
+                <span class="pulse-ring ring-b" aria-hidden="true"></span>
+                <div class="pulse-dial" id="pulseDial">
+                  <span class="pulse-kicker" id="liveBeatLabel">第 1 拍</span>
+                  <div class="pulse-value">
+                    <span id="liveBeatNumber">1</span>
+                    <span class="pulse-total">/ <span id="liveBeatsTotal">4</span></span>
+                  </div>
+                  <span class="pulse-strength" id="liveStrength">重读</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="pulse-bottom">
+              <div class="beat-steps" id="beatSteps" aria-hidden="true"></div>
+              <div class="live-cue" id="liveCue" data-kind="idle">
+                <svg class="cue-bell" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/></svg>
+                <span id="liveCueText">点击「开始练习」或按空格键</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================= 循环设计 + 拍号 ============================= -->
+      <div class="grid plan-rhythm-grid">
+        <section class="surface-card plan-card" aria-labelledby="planTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">PRACTICE MAP · 循环设计</p>
+              <h2 class="section-title" id="planTitle">分段与提醒</h2>
+            </div>
+            <span class="stat-pill" id="planStats">1 段 · 14 组 · 4 次提醒</span>
+          </div>
+
+          <div class="active-mode-row">
+            <span class="active-mode-label">当前配置</span>
+            <strong class="active-mode-name" id="activeModeName">48 BPM · 14 组提醒练习</strong>
+            <span class="state-tag is-clean" id="activeModeState">已保存</span>
+          </div>
+
+          <p class="plan-explain" id="planExplain"></p>
+
+          <div class="segments" id="segmentsContainer"></div>
+
+          <div class="plan-footer">
+            <button type="button" class="btn btn-dashed" id="addSegmentBtn">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>添加分段</span>
+            </button>
+            <p class="plan-tip">点击组号可切换提醒组。提醒只叠加在该组第 1 拍上，不替代原有的重读 / 弱读；组号从每段的第 1 组起算。</p>
+          </div>
+        </section>
+
+        <section class="surface-card rhythm-card" aria-labelledby="rhythmTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">METER &amp; ACCENTS</p>
+              <h2 class="section-title" id="rhythmTitle">拍号与强弱</h2>
+            </div>
+            <div class="meter-big" aria-hidden="true">
+              <span id="meterBeatsDisplay">4</span><span class="slash">/</span><span id="meterUnitDisplay">4</span>
+            </div>
+          </div>
+
+          <p class="card-sub">先选拍号，再点每个拍点切换重读、弱读或静音。</p>
+
+          <div class="field-block">
+            <div class="field-heading">
+              <h3>常见拍号</h3>
+              <span class="field-note">切换时套用常用强弱</span>
+            </div>
+            <div class="meter-presets chip-row" id="meterPresets" role="group" aria-label="常见拍号"></div>
+          </div>
+
+          <div class="meter-custom-row">
+            <div class="mini-field">
+              <label for="beatsInput">每组拍数</label>
+              <div class="stepper stepper-light" role="group" aria-label="每组拍数调整">
+                <button type="button" id="beatsDown" aria-label="每组拍数减少 1">−</button>
+                <input id="beatsInput" type="number" min="1" max="16" step="1" inputmode="numeric" value="4" aria-label="每组拍数，1 到 16">
+                <button type="button" id="beatsUp" aria-label="每组拍数增加 1">+</button>
+              </div>
+            </div>
+            <div class="mini-field">
+              <label for="beatUnitSelect">拍号单位</label>
+              <div class="select-shell">
+                <select id="beatUnitSelect" class="select">
+                  <option value="2">1/2 · 二分音符</option>
+                  <option value="4">1/4 · 四分音符</option>
+                  <option value="8">1/8 · 八分音符</option>
+                  <option value="16">1/16 · 十六分音符</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-block beat-block">
+            <div class="field-heading">
+              <h3>逐拍强弱</h3>
+              <span class="field-note">点击拍点循环切换</span>
+            </div>
+            <div class="beat-grid" id="beatGrid" role="group" aria-label="逐拍强弱，点击切换重读、弱读或静音"></div>
+            <div class="pattern-foot">
+              <p class="field-hint">重读 <span aria-hidden="true">→</span> 弱读 <span aria-hidden="true">→</span> 静音</p>
+              <button type="button" class="text-btn" id="resetAccentsBtn">恢复默认强弱</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ============================= 细分 + 声音 ============================= -->
+      <div class="grid studio-grid">
+        <section class="surface-card feel-card" aria-labelledby="feelTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">FEEL &amp; LEAD-IN</p>
+              <h2 class="section-title" id="feelTitle">细分与预备拍</h2>
+            </div>
+          </div>
+
+          <p class="card-sub">细分让慢速练习有更细的参照；预备拍先把你带进第一组。</p>
+
+          <div class="field-block">
+            <div class="field-heading">
+              <h3>拍间细分</h3>
+              <span class="field-note" id="subdivisionDesc">每拍一个主拍点</span>
+            </div>
+            <div class="feel-options" id="feelOptions" role="group" aria-label="拍间细分"></div>
+          </div>
+
+          <div class="field-block swing-block" id="swingBlock">
+            <div class="field-heading">
+              <label for="swingSlider">Swing 摇摆</label>
+              <output class="range-output" for="swingSlider" id="swingValue">67%</output>
+            </div>
+            <input class="range light range-orange" id="swingSlider" type="range" min="50" max="75" step="1" value="67">
+            <p class="field-hint" id="swingHint">选中 Swing 细分时生效：反拍越靠后，摇摆感越明显。50% 为均分。</p>
+          </div>
+
+          <div class="field-block leadin-block">
+            <div class="field-heading">
+              <h3>预备拍</h3>
+              <span class="field-note" id="leadinDesc">直接进入循环</span>
+            </div>
+            <div class="segmented" id="countInControl" role="group" aria-label="预备拍组数"></div>
+            <p class="field-hint">预备拍只数主拍，不触发提醒；第一轮开始前才会播放，之后整轮循环不重复。</p>
+          </div>
+        </section>
+
+        <section class="surface-card sound-card" aria-labelledby="soundTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">SOUND &amp; MIX</p>
+              <h2 class="section-title" id="soundTitle">三种声音，各司其职</h2>
+            </div>
+          </div>
+
+          <p class="card-sub">重读、弱读由拍点音色决定；提醒音色独立选择，并叠加在组首第一拍上。</p>
+
+          <div class="sound-pickers">
+            <div class="picker-box picker-beat">
+              <label for="beatSoundSelect">拍点音色</label>
+              <div class="select-shell">
+                <select id="beatSoundSelect" class="select"></select>
+              </div>
+              <div class="sound-actions" role="group" aria-label="试听拍点音色">
+                <button type="button" class="mini-btn preview-btn" data-preview="accent">试听重读</button>
+                <button type="button" class="mini-btn preview-btn" data-preview="normal">试听弱读</button>
+              </div>
+            </div>
+            <div class="picker-box picker-alert">
+              <label for="alertSoundSelect">提醒音色</label>
+              <div class="select-shell">
+                <select id="alertSoundSelect" class="select"></select>
+              </div>
+              <div class="sound-actions" role="group" aria-label="试听提醒音色">
+                <button type="button" class="mini-btn preview-btn preview-alert" data-preview="alert">试听提醒</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="volume-list">
+            <div class="volume-row">
+              <label for="masterVolume">总音量</label>
+              <input class="range light" id="masterVolume" data-volume="masterVolume" type="range" min="0" max="100" step="1" value="80">
+              <output for="masterVolume" id="masterVolumeOut">80%</output>
+            </div>
+            <div class="volume-row">
+              <label for="subVolume">细分音量</label>
+              <input class="range light" id="subVolume" data-volume="subVolume" type="range" min="0" max="100" step="1" value="55">
+              <output for="subVolume" id="subVolumeOut">55%</output>
+            </div>
+            <div class="volume-row alert-volume">
+              <label for="alertVolume">提醒音量</label>
+              <input class="range light range-orange" id="alertVolume" data-volume="alertVolume" type="range" min="0" max="100" step="1" value="85">
+              <output for="alertVolume" id="alertVolumeOut">85%</output>
+            </div>
+          </div>
+
+          <p class="sound-note">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a7 7 0 0 1 7 7c0 3-2 4.5-2 7H7c0-2.5-2-4-2-7a7 7 0 0 1 7-7Z"/><path d="M9.5 20h5"/></svg>
+            所有音色均由浏览器实时合成，不使用外部音频素材。
+          </p>
+        </section>
+      </div>
+
+      <!-- ============================= 模式库 ============================= -->
+      <section class="surface-card library-card" id="library" aria-labelledby="libraryTitle">
+        <div class="section-head library-head">
+          <div>
+            <p class="eyebrow">MY PATTERNS · 模式库</p>
+            <h2 class="section-title" id="libraryTitle">保存的练习模式</h2>
+          </div>
+          <div class="library-actions">
+            <button type="button" class="btn btn-light" id="importBtn">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14v5h14v-5"/></svg>
+              <span>导入 JSON</span>
+            </button>
+            <button type="button" class="btn btn-light" id="exportBtn">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 14v5h14v-5"/></svg>
+              <span>导出备份</span>
+            </button>
+            <button type="button" class="btn btn-dark" id="saveModeBtn">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v6h8V4M8 20v-7h8v7"/></svg>
+              <span>保存当前模式</span>
+            </button>
+          </div>
+        </div>
+
+        <p class="card-sub">模式只保存在当前浏览器；导出的 JSON 可备份或迁移到另一台设备。载入模式会替换当前配置。</p>
+
+        <div class="modes" id="modesList"></div>
+
+        <div class="modes-empty" id="modesEmpty" hidden>
+          <div class="empty-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="32" height="32" rx="10"/><path d="M17 24h14M24 17v14"/></svg>
+          </div>
+          <div>
+            <h3>还没有保存的模式</h3>
+            <p>调好速度、分段和提醒后，点击「保存当前模式」，以后就能一键载入。</p>
+          </div>
+        </div>
+
+        <p class="library-note">导入采用合并方式，不覆盖现有模式；同名模式会自动加编号。导出只包含下方已保存的模式，不包含未保存草稿。</p>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-brand">
+          <span class="footer-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="36" height="36">
+              <rect width="48" height="48" rx="15" fill="#143a30"/>
+              <path d="M17.5 36.5h13l-4-23h-5z" fill="none" stroke="#f7f1df" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M24 32.5 33.2 13" fill="none" stroke="#ffab73" stroke-width="2.6" stroke-linecap="round"/>
+              <circle cx="33.2" cy="13" r="3.1" fill="#ffab73"/>
+              <path d="M14 36.5h20" fill="none" stroke="#f7f1df" stroke-width="2.6" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <div>
+            <strong>拍刻</strong>
+            <p>让每一组，都有清晰的落点。</p>
+          </div>
+        </div>
+        <div class="footer-shortcuts" role="group" aria-label="键盘快捷键汇总">
+          <span><kbd>Space</kbd> 开始 / 停止</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> BPM ±1</span>
+          <span><kbd>Shift</kbd> + <kbd>↑</kbd><kbd>↓</kbd> BPM ±5</span>
+          <span><kbd>T</kbd> 打拍定速</span>
+        </div>
+        <p class="footer-copy">离线可用 · 无外部请求 · 练习数据只留在这台设备</p>
+      </footer>
+    </div>
+  </main>
+
+  <!-- ============================= 保存 / 重命名 ============================= -->
+  <dialog class="modal" id="nameDialog" aria-labelledby="nameDialogTitle">
+    <form class="modal-card" id="nameForm" novalidate>
+      <p class="eyebrow" id="nameDialogEyebrow">SAVE MODE</p>
+      <h2 id="nameDialogTitle">保存为模式</h2>
+      <p class="modal-desc" id="nameDialogDesc">给这套循环起个名字，以后可以一键载入。</p>
+      <label for="modeNameInput">模式名称</label>
+      <input id="modeNameInput" name="modeName" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="例如：晚间慢练 · 14 组">
+      <p class="field-error" id="nameError" role="alert"></p>
+      <p class="name-hint" id="nameHint"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" id="nameCancelBtn">取消</button>
+        <button type="submit" class="btn btn-dark" id="nameSubmitBtn">保存模式</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============================= 确认弹窗 ============================= -->
+  <dialog class="modal" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <div class="modal-card">
+      <p class="eyebrow">PLEASE CONFIRM</p>
+      <h2 id="confirmTitle">请确认</h2>
+      <p class="modal-desc" id="confirmMessage"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-light" id="confirmCancelBtn">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmOkBtn">确认</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <noscript>
+    <div class="noscript">「拍刻」需要启用 JavaScript 才能播放节拍与保存模式。</div>
+  </noscript>
+
+  <script src="js/model.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -113,7 +113,13 @@
         <div class="deck-right" role="group" aria-label="当前节拍与循环位置">
           <div class="live-panel" id="livePanel" data-tone="accent" data-alert="false" data-state="idle">
             <div class="live-top">
-              <span class="live-status" id="liveStatus"><i aria-hidden="true"></i><span id="liveStatusText">准备就绪</span></span>
+              <div class="live-status-wrap">
+                <span class="live-status" id="liveStatus"><i aria-hidden="true"></i><span id="liveStatusText">准备就绪</span></span>
+                <span class="wake-chip" id="wakeChip" data-state="idle" hidden title="播放时请求保持屏幕常亮，停止或完成后自动释放。">
+                  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6" y="3.5" width="12" height="17" rx="2.4"/><path d="M10 17.5h4"/></svg>
+                  <span id="wakeChipText">亮屏保持中</span>
+                </span>
+              </div>
               <span class="live-position" id="livePosition">第 1 段 · 第 1 / 14 组 · 第 1 / 20 轮</span>
             </div>
 

@@ -46,6 +46,9 @@
   let deferredRender = false;
   let deferredToast = null;
   let deferredTimer = null;
+  let wakeLockSentinel = null;
+  let wakeLockPending = false;
+  let wakeLockFailed = false;
   const reduceMotion = window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : { matches: false };
@@ -130,6 +133,109 @@
       node.classList.remove('is-visible');
       toastTimer = null;
     }, duration || 3400);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 屏幕常亮锁：只在练习播放期间保持亮屏，停止或完成后释放
+  // ---------------------------------------------------------------------------
+
+  function updateWakeLockUI() {
+    const chip = $('wakeChip');
+    if (!chip) return;
+    if (!state.playing) {
+      chip.hidden = true;
+      chip.dataset.state = 'idle';
+      return;
+    }
+    const supported = Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === 'function');
+    let chipState = 'inactive';
+    let label = '轻触保持亮屏';
+    if (wakeLockSentinel) {
+      chipState = 'active';
+      label = '亮屏保持中';
+    } else if (!supported) {
+      chipState = 'unsupported';
+      label = '请调长锁屏时间';
+    } else if (wakeLockPending) {
+      chipState = 'pending';
+      label = '开启亮屏…';
+    } else if (wakeLockFailed) {
+      chipState = 'failed';
+      label = '亮屏保持不可用';
+    }
+    chip.hidden = false;
+    chip.dataset.state = chipState;
+    $('wakeChipText').textContent = label;
+    chip.title = chipState === 'active'
+      ? '屏幕常亮已开启：播放期间系统不会自动熄屏；停止或完成后自动释放。'
+      : chipState === 'pending'
+        ? '正在请求保持屏幕常亮…'
+        : chipState === 'unsupported'
+          ? '当前浏览器不支持屏幕常亮锁。请在系统设置里临时延长自动熄屏时间，或使用新版 Safari / Chrome 打开 HTTPS 页面。'
+          : chipState === 'failed'
+            ? '屏幕常亮请求未成功。请轻触页面重试，或在系统设置里延长自动熄屏时间。'
+            : '轻触页面可重新请求保持屏幕常亮。';
+  }
+
+  async function acquireWakeLock() {
+    if (!state.playing || document.visibilityState !== 'visible') {
+      updateWakeLockUI();
+      return;
+    }
+    if (wakeLockSentinel || wakeLockPending) {
+      updateWakeLockUI();
+      return;
+    }
+    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') {
+      wakeLockFailed = false;
+      updateWakeLockUI();
+      return;
+    }
+    wakeLockPending = true;
+    wakeLockFailed = false;
+    updateWakeLockUI();
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      wakeLockPending = false;
+      if (!state.playing || document.visibilityState !== 'visible' || wakeLockSentinel) {
+        try { await sentinel.release(); } catch (_error) {}
+        updateWakeLockUI();
+        return;
+      }
+      wakeLockSentinel = sentinel;
+      sentinel.addEventListener('release', function () {
+        if (wakeLockSentinel === sentinel) {
+          wakeLockSentinel = null;
+          updateWakeLockUI();
+        }
+      });
+      updateWakeLockUI();
+    } catch (_error) {
+      wakeLockPending = false;
+      wakeLockFailed = true;
+      updateWakeLockUI();
+    }
+  }
+
+  function releaseWakeLock() {
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    wakeLockPending = false;
+    if (sentinel) {
+      try {
+        const result = sentinel.release();
+        if (result && typeof result.catch === 'function') result.catch(function () {});
+      } catch (_error) {
+        // 浏览器可能已自动释放（例如页面进入后台）；无需额外处理。
+      }
+    }
+    updateWakeLockUI();
+  }
+
+  function handleWakeVisibilityChange() {
+    if (!state.playing) return;
+    if (document.visibilityState === 'visible') acquireWakeLock();
+    else updateWakeLockUI();
   }
 
   function focusAfterRender(selector, fallbackSelector) {
@@ -652,6 +758,7 @@
 
     applyLiveHighlights();
     if (opt.animate) animatePulse();
+    updateWakeLockUI();
   }
 
   function renderAll(options) {
@@ -716,6 +823,7 @@
     state.awaitingFirstBeat = false;
     state.completedLoops = 0;
     state.live = previewLive(state.draft);
+    releaseWakeLock();
     syncPlayButton();
     renderLive();
   }
@@ -729,6 +837,7 @@
       ? finalEvent.loop + 1
       : state.draft.loopCount;
     state.live = previewLive(state.draft);
+    releaseWakeLock();
     syncPlayButton();
     renderLive();
     if (state.completedLoops > 0) {
@@ -743,6 +852,7 @@
     state.starting = true;
     state.awaitingFirstBeat = true;
     state.live = previewLive(state.draft);
+    acquireWakeLock();
     syncPlayButton();
     renderLive();
     try {
@@ -1563,6 +1673,7 @@
     // 避免数字输入框失焦重绘时吞掉随后的按钮点击。
     document.addEventListener('pointerdown', function () {
       pointerDown = true;
+      if (state.playing) acquireWakeLock();
       if (deferredRender) flushDeferredRender();
     }, true);
     document.addEventListener('pointerup', function () {
@@ -1578,6 +1689,7 @@
       if (deferredRender) scheduleDeferredFlush();
     });
     window.addEventListener('resize', applyBeatColumns);
+    document.addEventListener('visibilitychange', handleWakeVisibilityChange);
   }
 
   // ---------------------------------------------------------------------------

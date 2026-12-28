@@ -842,6 +842,51 @@ kbd {
   transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
+.live-status-wrap {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+
+.wake-chip {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid rgba(247, 241, 223, 0.24);
+  border-radius: 999px;
+  background: rgba(247, 241, 223, 0.08);
+  color: rgba(247, 241, 223, 0.9);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.wake-chip[hidden] {
+  display: none !important;
+}
+
+.wake-chip svg {
+  flex: 0 0 auto;
+}
+
+.wake-chip[data-state="active"] {
+  border-color: rgba(217, 237, 185, 0.38);
+  background: rgba(217, 237, 185, 0.13);
+  color: var(--mint);
+}
+
+.wake-chip[data-state="unsupported"],
+.wake-chip[data-state="failed"] {
+  border-color: rgba(255, 171, 115, 0.4);
+  background: rgba(255, 171, 115, 0.11);
+  color: var(--apricot-strong);
+}
+
 .live-panel[data-state="playing"] .live-status i {
   background: var(--mint);
   box-shadow: 0 0 0 4px rgba(217, 237, 185, 0.18);

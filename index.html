@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f2eddf">
-  <meta name="description" content="拍刻：支持分段与组首提醒的离线节拍器。48 BPM、四拍一组、14 组循环，在第 6、8、12、14 组第一拍叠加独立提醒音。">
+  <meta name="description" content="拍刻：支持分段、组首提醒与循环次数设置的离线节拍器。48 BPM、四拍一组、每段 14 组，在第 1、7、9、12 组第一拍叠加独立提醒音，支持循环 10/20 次后自动停止。">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -100,7 +100,7 @@
               <span>打拍定速</span>
               <kbd>T</kbd>
             </button>
-            <span class="transport-meta" id="transportMeta">整轮 14 组 · 约 1 分 10 秒</span>
+            <span class="transport-meta" id="transportMeta">整轮 14 组 × 20 轮 · 约 23 分 20 秒</span>
           </div>
 
           <div class="deck-hint" role="group" aria-label="键盘操作提示">
@@ -114,7 +114,7 @@
           <div class="live-panel" id="livePanel" data-tone="accent" data-alert="false" data-state="idle">
             <div class="live-top">
               <span class="live-status" id="liveStatus"><i aria-hidden="true"></i><span id="liveStatusText">准备就绪</span></span>
-              <span class="live-position" id="livePosition">第 1 段 · 第 1 / 14 组</span>
+              <span class="live-position" id="livePosition">第 1 段 · 第 1 / 14 组 · 第 1 / 20 轮</span>
             </div>
 
             <div class="pulse-center">
@@ -156,11 +156,30 @@
 
           <div class="active-mode-row">
             <span class="active-mode-label">当前配置</span>
-            <strong class="active-mode-name" id="activeModeName">48 BPM · 14 组提醒练习</strong>
+            <strong class="active-mode-name" id="activeModeName">14 组提醒 · 循环 20 次</strong>
             <span class="state-tag is-clean" id="activeModeState">已保存</span>
           </div>
 
           <p class="plan-explain" id="planExplain"></p>
+
+          <div class="loop-control" id="loopControl">
+            <div class="loop-copy">
+              <span class="loop-title">整轮循环次数</span>
+              <span class="loop-sub" id="loopHint">完成 20 轮后自动停止</span>
+            </div>
+            <div class="loop-actions">
+              <div class="segmented" id="loopPresets" role="group" aria-label="整轮循环次数预设">
+                <button type="button" class="seg-btn" data-loop-count="10" aria-pressed="false">10 次</button>
+                <button type="button" class="seg-btn" data-loop-count="20" aria-pressed="false">20 次</button>
+                <button type="button" class="seg-btn" data-loop-count="0" aria-pressed="false">不限</button>
+              </div>
+              <div class="loop-custom">
+                <label for="loopCountInput" class="loop-custom-label">自定义</label>
+                <input id="loopCountInput" type="number" min="1" max="99" step="1" inputmode="numeric" placeholder="—" aria-label="自定义整轮循环次数，1 到 99">
+                <span class="loop-custom-unit" aria-hidden="true">次</span>
+              </div>
+            </div>
+          </div>
 
           <div class="segments" id="segmentsContainer"></div>
 

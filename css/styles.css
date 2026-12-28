@@ -853,6 +853,11 @@ kbd {
   box-shadow: 0 0 0 4px rgba(255, 171, 115, 0.16);
 }
 
+.live-panel[data-state="complete"] .live-status i {
+  background: var(--mint);
+  box-shadow: 0 0 0 4px rgba(217, 237, 185, 0.18);
+}
+
 .live-position {
   color: rgba(247, 241, 223, 0.74);
   font-family: var(--font-number);
@@ -1083,6 +1088,11 @@ kbd {
   color: rgba(247, 241, 223, 0.76);
 }
 
+.live-cue[data-kind="complete"] {
+  color: var(--mint);
+  font-weight: 700;
+}
+
 .live-cue.is-hidden {
   visibility: hidden;
 }
@@ -1217,6 +1227,102 @@ kbd {
   color: var(--ink-2);
   font-size: 13px;
   line-height: 1.72;
+}
+
+.loop-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 14px;
+  margin: 0 0 16px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.loop-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.loop-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.loop-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.loop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+}
+
+.loop-actions .segmented {
+  background: var(--surface-strong);
+}
+
+.loop-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.loop-custom-label {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.loop-custom input {
+  width: 46px;
+  height: 34px;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  outline: 0;
+  background: var(--surface-strong);
+  color: var(--ink);
+  font-family: var(--font-number);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.loop-custom input::-webkit-inner-spin-button,
+.loop-custom input::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.loop-custom input::placeholder {
+  color: var(--muted);
+}
+
+.loop-custom input:focus-visible {
+  border-color: var(--pine-600);
+  box-shadow: 0 0 0 3px rgba(46, 112, 93, 0.14);
+}
+
+.loop-custom-unit {
+  font-weight: 600;
 }
 
 /* --------------------------------------------------------------------------
@@ -2760,6 +2866,11 @@ kbd {
   .plan-explain {
     font-size: 12.5px;
     line-height: 1.7;
+  }
+
+  .loop-actions {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .group-grid {

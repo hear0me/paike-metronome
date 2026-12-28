@@ -25,6 +25,7 @@
       this.onBeat = opts.onBeat || function () {};
       this.onStart = opts.onStart || function () {};
       this.onStop = opts.onStop || function () {};
+      this.onComplete = opts.onComplete || function () {};
       this.AudioContextClass = opts.AudioContextClass
         || (root && (root.AudioContext || root.webkitAudioContext))
         || null;
@@ -48,6 +49,7 @@
       this._visualQueue = [];
       this._scheduled = new Set();
       this._loopCount = 0;
+      this._sequenceExhausted = false;
       this._visibilityListener = null;
     }
 
@@ -159,13 +161,25 @@
       this._groupPos = 0;
       this._beatIndex = 0;
       this._loopCount = 0;
+      this._sequenceExhausted = false;
     }
 
-    _beginScheduling() {
+    _clearScheduleTimer() {
       if (this._timer !== null) {
         clearInterval(this._timer);
         this._timer = null;
       }
+    }
+
+    _ensureScheduleTimer() {
+      if (!this._scheduling || this._sequenceExhausted || this._timer !== null) return;
+      this._timer = setInterval(() => {
+        this._schedule();
+      }, SCHEDULE_INTERVAL_MS);
+    }
+
+    _beginScheduling() {
+      this._clearScheduleTimer();
       this._cancelScheduledNodes();
       this._visualQueue = [];
       this._resetSequence();
@@ -173,9 +187,7 @@
       this._lastScheduledBeatTime = null;
       this._scheduling = true;
       this._schedule();
-      this._timer = setInterval(() => {
-        this._schedule();
-      }, SCHEDULE_INTERVAL_MS);
+      this._ensureScheduleTimer();
     }
 
     _restartSequence() {
@@ -186,6 +198,7 @@
       this._nextBeatTime = this.ctx.currentTime + START_DELAY;
       this._lastScheduledBeatTime = null;
       this._schedule();
+      this._ensureScheduleTimer();
     }
 
     async start() {
@@ -218,20 +231,19 @@
       this._nextBeatTime = 0;
       this._lastScheduledBeatTime = null;
       this._loopCount = 0;
+      this._sequenceExhausted = false;
       this.onStop();
     }
 
     _stopScheduling() {
-      if (this._timer !== null) {
-        clearInterval(this._timer);
-        this._timer = null;
-      }
+      this._clearScheduleTimer();
       this._scheduling = false;
+      this._sequenceExhausted = false;
       this._cancelScheduledNodes();
     }
 
     _schedule() {
-      if (!this._scheduling || !this.ctx || this._groups.length === 0) return;
+      if (!this._scheduling || this._sequenceExhausted || !this.ctx || this._groups.length === 0) return;
       const now = this.ctx.currentTime;
       const hidden = typeof document !== 'undefined' && document.hidden;
       const horizon = now + (hidden ? LOOKAHEAD_HIDDEN : LOOKAHEAD_VISIBLE);
@@ -239,6 +251,7 @@
       while (this._nextBeatTime < horizon && guard < 400) {
         const time = this._nextBeatTime;
         this._scheduleBeatAt(time);
+        if (this._sequenceExhausted) break;
         this._nextBeatTime = time + 60 / this.config.bpm;
         guard += 1;
       }
@@ -252,6 +265,12 @@
       const strength = config.accents[beatIndex] || 'normal';
       const beatDuration = 60 / config.bpm;
       const alertNow = !group.isCountIn && group.isReminder && beatIndex === 0;
+      const finalBeat = !group.isCountIn
+        && config.loopCount > 0
+        && this._loopCount === config.loopCount - 1
+        && group.segmentIndex === config.segments.length - 1
+        && group.groupInSegment === group.segmentGroups
+        && beatIndex === config.beatsPerGroup - 1;
 
       if (strength !== 'mute') {
         this._playBeat(time, strength, config);
@@ -286,6 +305,7 @@
         isReminder: group.isReminder,
         alertNow: alertNow,
         loop: this._loopCount,
+        final: finalBeat,
       });
       if (this._visualQueue.length > 1024) {
         this._visualQueue.splice(0, this._visualQueue.length - 512);
@@ -299,6 +319,10 @@
         if (this._groupPos >= this._groups.length) {
           this._groupPos = this._patternStart;
           this._loopCount += 1;
+          if (config.loopCount > 0 && this._loopCount >= config.loopCount) {
+            this._sequenceExhausted = true;
+            this._clearScheduleTimer();
+          }
         }
       }
     }
@@ -327,8 +351,30 @@
       while (this._visualQueue.length > 0 && this._visualQueue[0].time <= now) {
         due = this._visualQueue.shift();
       }
-      if (due) this.onBeat(due);
+      if (due) {
+        this.onBeat(due);
+        if (due.final) {
+          const finalEvent = due;
+          this._finishExhaustedSequence();
+          this.onComplete(finalEvent);
+        }
+      }
       return due;
+    }
+
+    _finishExhaustedSequence() {
+      this._clearScheduleTimer();
+      this._running = false;
+      this._scheduling = false;
+      this._sequenceExhausted = false;
+      this._visualQueue = [];
+      this._groups = [];
+      this._patternStart = 0;
+      this._groupPos = 0;
+      this._beatIndex = 0;
+      this._nextBeatTime = 0;
+      this._lastScheduledBeatTime = null;
+      this._loopCount = 0;
     }
 
     getDebugInfo() {
@@ -345,6 +391,7 @@
         isReminder: event.isReminder,
         alertNow: event.alertNow,
         loop: event.loop,
+        final: event.final,
       }));
       return {
         supported: this.supported,
@@ -357,6 +404,8 @@
         groupPos: this._groupPos,
         beatIndex: this._beatIndex,
         loopCount: this._loopCount,
+        loopLimit: this.config.loopCount,
+        sequenceExhausted: this._sequenceExhausted,
         scheduledNodes: this._scheduled.size,
         queuedVisual: queue,
       };

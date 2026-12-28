@@ -32,6 +32,7 @@
     playing: false,
     starting: false,
     awaitingFirstBeat: false,
+    completedLoops: 0,
     live: null,
     tapTimes: [],
     nameContext: null,
@@ -85,8 +86,9 @@
       beatsPerGroup: pattern.beatsPerGroup,
       beatStrength: pattern.accents[0] || 'accent',
       isReminder: reminder,
-      alertNow: reminder,
+      alertNow: false,
       loop: 0,
+      final: false,
     };
   }
 
@@ -165,6 +167,9 @@
     let parsed = null;
     if (raw) parsed = M.parseStoredState(raw);
     if (parsed) {
+      if (parsed.storedVersion < M.STORAGE_VERSION) {
+        parsed = M.migrateStoredState(parsed);
+      }
       state.draft = parsed.draft;
       state.modes = parsed.modes;
       state.activeModeId = parsed.activeModeId;
@@ -182,7 +187,7 @@
     if (!state.storageOK) return false;
     try {
       window.localStorage.setItem(M.STORAGE_KEY, JSON.stringify({
-        version: 1,
+        version: M.STORAGE_VERSION,
         draft: state.draft,
         modes: state.modes,
         activeModeId: state.activeModeId,
@@ -250,7 +255,12 @@
 
   function renderTransportMeta() {
     const stats = M.getStats(state.draft);
-    $('transportMeta').textContent = `整轮 ${stats.totalGroups} 组 · 约 ${formatDuration(stats.cycleSeconds)}`;
+    const loopCount = state.draft.loopCount;
+    if (loopCount > 0) {
+      $('transportMeta').textContent = `整轮 ${stats.totalGroups} 组 × ${loopCount} 轮 · 约 ${formatDuration(stats.cycleSeconds * loopCount)}`;
+    } else {
+      $('transportMeta').textContent = `整轮 ${stats.totalGroups} 组 · 每轮约 ${formatDuration(stats.cycleSeconds)} · 循环不限`;
+    }
   }
 
   function renderTempo() {
@@ -275,6 +285,22 @@
     const addButton = $('addSegmentBtn');
     addButton.disabled = pattern.segments.length >= M.SEGMENTS_MAX;
     addButton.title = addButton.disabled ? `最多 ${M.SEGMENTS_MAX} 段` : '在当前模式末尾添加一段';
+  }
+
+  function renderLoopControl() {
+    const pattern = state.draft;
+    const loopCount = pattern.loopCount;
+    $('loopPresets').querySelectorAll('[data-loop-count]').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.loopCount) === loopCount));
+    });
+    const input = $('loopCountInput');
+    if (document.activeElement !== input) {
+      input.value = loopCount > 0 ? String(loopCount) : '';
+    }
+    input.setAttribute('aria-valuetext', loopCount > 0 ? `整轮循环 ${loopCount} 次` : '整轮循环不限次数');
+    $('loopHint').textContent = loopCount > 0
+      ? `完成 ${loopCount} 轮后自动停止`
+      : '循环不限次数，需要手动停止';
   }
 
   function renderBeatChips() {
@@ -559,14 +585,21 @@
     const live = state.live || previewLive(pattern);
     const panel = $('livePanel');
     const beatNumber = live.beatInGroup || 1;
-    const alertNow = !live.isCountIn && live.isReminder && beatNumber === 1;
-    const firstGroupReminder = pattern.segments[0].reminders.includes(1);
+    const loopTotal = pattern.loopCount;
+    const loopIndex = Number.isInteger(live.loop) ? live.loop : 0;
+    const showingBeat = state.playing && !state.starting && !state.awaitingFirstBeat;
+    const alertNow = showingBeat && !live.isCountIn && live.isReminder && beatNumber === 1;
+    const loopProgress = loopTotal > 0
+      ? `第 ${loopIndex + 1} / ${loopTotal} 轮`
+      : `第 ${loopIndex + 1} 轮`;
+    const previewLoopText = loopTotal > 0 ? `第 1 / ${loopTotal} 轮` : '循环不限';
+    const completedLoops = !state.playing ? state.completedLoops : 0;
 
     let uiState = 'idle';
     let statusText = '准备就绪';
-    let positionText = `第 1 段 · 第 1 / ${pattern.segments[0].groups} 组`;
-    let cueKind = firstGroupReminder ? 'alert' : 'idle';
-    let cueText = firstGroupReminder ? '第 1 组开始时叠加提醒音' : '点击「开始练习」或按空格键';
+    let positionText = `第 1 段 · 第 1 / ${pattern.segments[0].groups} 组 · ${previewLoopText}`;
+    let cueKind = 'idle';
+    let cueText = '点击「开始练习」或按空格键';
     let cueHidden = false;
 
     if (state.playing) {
@@ -583,7 +616,7 @@
       } else {
         uiState = 'playing';
         statusText = '正在练习';
-        positionText = `第 ${live.segmentIndex + 1} 段 · 第 ${live.groupInSegment} / ${live.segmentGroups} 组`;
+        positionText = `第 ${live.segmentIndex + 1} 段 · 第 ${live.groupInSegment} / ${live.segmentGroups} 组 · ${loopProgress}`;
         if (alertNow) {
           cueKind = 'alert';
           cueText = `提醒音叠加 · 第 ${live.groupInSegment} 组第 1 拍`;
@@ -595,6 +628,12 @@
           cueText = '';
         }
       }
+    } else if (completedLoops > 0) {
+      uiState = 'complete';
+      statusText = '练习完成';
+      positionText = `已完成 ${completedLoops} / ${completedLoops} 轮`;
+      cueKind = 'complete';
+      cueText = `整轮 ${completedLoops} 次已完成 · 点击「开始练习」可重新开始`;
     }
 
     panel.dataset.state = uiState;
@@ -619,6 +658,7 @@
     const opt = options || {};
     deferredRender = false;
     renderTempo();
+    renderLoopControl();
     renderPlanHeader();
     renderSegments();
     renderRhythm();
@@ -674,13 +714,31 @@
     state.starting = false;
     state.playing = false;
     state.awaitingFirstBeat = false;
+    state.completedLoops = 0;
     state.live = previewLive(state.draft);
     syncPlayButton();
     renderLive();
   }
 
+  function handleEngineComplete(finalEvent) {
+    stopRaf();
+    state.starting = false;
+    state.playing = false;
+    state.awaitingFirstBeat = false;
+    state.completedLoops = finalEvent && Number.isInteger(finalEvent.loop)
+      ? finalEvent.loop + 1
+      : state.draft.loopCount;
+    state.live = previewLive(state.draft);
+    syncPlayButton();
+    renderLive();
+    if (state.completedLoops > 0) {
+      showToast(`已完成 ${state.completedLoops} 轮循环，练习已自动停止。`, 'success', 4200);
+    }
+  }
+
   async function startPlayback() {
     if (state.playing) return;
+    state.completedLoops = 0;
     state.playing = true;
     state.starting = true;
     state.awaitingFirstBeat = true;
@@ -720,10 +778,12 @@
       return;
     }
     state.draft = { ...state.draft, bpm: bpm };
+    state.completedLoops = 0;
     engine.updateConfig(state.draft);
     persist();
     renderTempo();
     renderPlanHeader();
+    renderLive();
     updateIndicators();
   }
 
@@ -742,6 +802,7 @@
     const previous = state.draft;
     const signatureChanged = M.structuralSignature(previous) !== M.structuralSignature(next);
     state.draft = next;
+    state.completedLoops = 0;
     const result = engine.updateConfig(next);
     persist();
 
@@ -992,6 +1053,7 @@
     state.awaitingFirstBeat = false;
     state.starting = false;
     state.tapTimes = [];
+    state.completedLoops = 0;
     engine.updateConfig(state.draft);
     persist();
     renderAll();
@@ -1237,6 +1299,36 @@
       });
     });
 
+    // ---- 整轮循环次数 ----
+    $('loopPresets').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-loop-count]');
+      if (!button) return;
+      const count = Number(button.dataset.loopCount);
+      if (count === state.draft.loopCount) return;
+      const next = M.withLoopCount(state.draft, count);
+      applyStructuralChange(next, { focusSelector: `#loopPresets [data-loop-count="${count}"]` });
+    });
+    $('loopCountInput').addEventListener('change', function (event) {
+      const raw = event.target.value.trim();
+      if (raw === '') {
+        event.target.value = state.draft.loopCount > 0 ? String(state.draft.loopCount) : '';
+        return;
+      }
+      const count = M.clampInt(Number(raw), M.LOOP_MIN, M.LOOP_MAX, state.draft.loopCount || 20);
+      event.target.value = String(count);
+      if (count === state.draft.loopCount) return;
+      applyStructuralChange(M.withLoopCount(state.draft, count), { deferRenderIfPointerDown: true });
+    });
+    $('loopCountInput').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.target.blur();
+      } else if (event.key === 'Escape') {
+        event.target.value = state.draft.loopCount > 0 ? String(state.draft.loopCount) : '';
+        event.target.blur();
+      }
+    });
+
     // ---- 拍号与强弱 ----
     $('meterPresets').addEventListener('click', function (event) {
       const chip = event.target.closest('.meter-chip');
@@ -1299,6 +1391,7 @@
       const subdivision = button.dataset.subdivision;
       if (!subdivision || subdivision === state.draft.subdivision) return;
       state.draft = { ...state.draft, subdivision: subdivision };
+      state.completedLoops = 0;
       engine.updateConfig(state.draft);
       persist();
       renderFeel();
@@ -1309,6 +1402,8 @@
       const swing = M.clampInt(event.target.value, M.SWING_MIN, M.SWING_MAX, state.draft.swing);
       if (swing === state.draft.swing) return;
       state.draft = { ...state.draft, swing: swing };
+      const wasCompleted = state.completedLoops > 0;
+      state.completedLoops = 0;
       engine.updateConfig(state.draft);
       persist();
       event.target.setAttribute('aria-valuetext', `${swing}% 摇摆`);
@@ -1317,6 +1412,7 @@
       $('swingHint').textContent = state.draft.subdivision === 'swing'
         ? `反拍落在本拍的 ${swing}% 处：数值越大，摇摆感越明显；67% 接近三连音。`
         : '当前细分不使用 Swing。选择「Swing」细分后可调整反拍位置。';
+      if (wasCompleted) renderLive();
       updateIndicators();
     });
     $('countInControl').addEventListener('click', function (event) {
@@ -1325,10 +1421,13 @@
       const count = Number(button.dataset.countIn);
       if (count === state.draft.countInGroups) return;
       state.draft = M.withCountIn(state.draft, count);
+      const wasCompleted = state.completedLoops > 0;
+      state.completedLoops = 0;
       engine.updateConfig(state.draft);
       persist();
       renderFeel();
       renderPlanHeader();
+      if (wasCompleted) renderLive();
       updateIndicators();
       if (state.playing) showToast('预备拍设置会在下一次点击「开始练习」时生效。', 'info', 3000);
     });
@@ -1337,15 +1436,21 @@
     $('beatSoundSelect').addEventListener('change', function (event) {
       if (event.target.value === state.draft.beatSound) return;
       state.draft = { ...state.draft, beatSound: event.target.value };
+      const wasCompleted = state.completedLoops > 0;
+      state.completedLoops = 0;
       engine.updateConfig(state.draft);
       persist();
+      if (wasCompleted) renderLive();
       updateIndicators();
     });
     $('alertSoundSelect').addEventListener('change', function (event) {
       if (event.target.value === state.draft.alertSound) return;
       state.draft = { ...state.draft, alertSound: event.target.value };
+      const wasCompleted = state.completedLoops > 0;
+      state.completedLoops = 0;
       engine.updateConfig(state.draft);
       persist();
+      if (wasCompleted) renderLive();
       updateIndicators();
     });
     document.querySelectorAll('input[data-volume]').forEach(function (input) {
@@ -1354,11 +1459,14 @@
         const value = M.clampInt(event.target.value, M.VOLUME_MIN, M.VOLUME_MAX, state.draft[key]);
         if (value === state.draft[key]) return;
         state.draft = { ...state.draft, [key]: value };
+        const wasCompleted = state.completedLoops > 0;
+        state.completedLoops = 0;
         engine.updateConfig(state.draft);
         persist();
         event.target.setAttribute('aria-valuetext', `${value}%`);
         fillRange(event.target);
         $(`${key}Out`).textContent = `${value}%`;
+        if (wasCompleted) renderLive();
         updateIndicators();
       });
     });
@@ -1485,6 +1593,7 @@
       onBeat: handleEngineBeat,
       onStart: handleEngineStart,
       onStop: handleEngineStop,
+      onComplete: handleEngineComplete,
     });
     window.PaikeDebug = { state: state, engine: engine };
     bindEvents();

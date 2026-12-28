@@ -11,8 +11,9 @@
 
   const APP_NAME = '拍刻';
   const STORAGE_KEY = 'paike.metronome.v1';
+  const STORAGE_VERSION = 2;
   const EXPORT_FORMAT = 'paike.metronome';
-  const EXPORT_VERSION = 1;
+  const EXPORT_VERSION = 2;
 
   const BPM_MIN = 20;
   const BPM_MAX = 300;
@@ -28,6 +29,12 @@
   const COUNT_IN_MAX = 2;
   const VOLUME_MIN = 0;
   const VOLUME_MAX = 100;
+  const LOOP_MIN = 1;
+  const LOOP_MAX = 99;
+
+  const STARTER_20_NAME = '14 组提醒 · 循环 20 次';
+  const STARTER_10_NAME = '14 组提醒 · 循环 10 次';
+  const LEGACY_STARTER_NAME = '48 BPM · 14 组提醒练习';
 
   const BEAT_STATES = ['accent', 'normal', 'mute'];
   const BEAT_LABELS = { accent: '重读', normal: '弱读', mute: '静音' };
@@ -122,6 +129,7 @@
   function defaultPattern() {
     return {
       bpm: 48,
+      loopCount: 20,
       beatsPerGroup: 4,
       beatUnit: 4,
       accents: ['accent', 'normal', 'normal', 'normal'],
@@ -133,17 +141,31 @@
       subVolume: 55,
       alertVolume: 85,
       countInGroups: 0,
-      segments: [makeSegment(14, [6, 8, 12, 14])],
+      segments: [makeSegment(14, [1, 7, 9, 12])],
     };
+  }
+
+  function loopTenPattern() {
+    const pattern = defaultPattern();
+    pattern.loopCount = 10;
+    return pattern;
   }
 
   function alternateStarterPattern() {
     const base = defaultPattern();
     base.bpm = 72;
+    base.loopCount = 0;
     base.subdivision = 'eighths';
     base.subVolume = 45;
     base.segments = [makeSegment(8, [4, 8]), makeSegment(4, [2, 4])];
     return base;
+  }
+
+  function legacyStarterPattern() {
+    const pattern = defaultPattern();
+    pattern.loopCount = 0;
+    pattern.segments = [makeSegment(14, [6, 8, 12, 14])];
+    return pattern;
   }
 
   function createStarterModes(nowIso) {
@@ -151,8 +173,15 @@
     return [
       {
         id: createId('mode'),
-        name: '48 BPM · 14 组提醒练习',
+        name: STARTER_20_NAME,
         pattern: defaultPattern(),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: createId('mode'),
+        name: STARTER_10_NAME,
+        pattern: loopTenPattern(),
         createdAt: now,
         updatedAt: now,
       },
@@ -194,8 +223,12 @@
   function validatePattern(input) {
     if (!isPlainObject(input)) throw new Error('模式数据必须是一个对象');
     const errors = [];
+    const loopCount = input.loopCount === undefined ? 0 : input.loopCount;
 
     if (!isIntegerInRange(input.bpm, BPM_MIN, BPM_MAX)) errors.push('BPM 必须是 20–300 的整数');
+    if (!(loopCount === 0 || isIntegerInRange(loopCount, LOOP_MIN, LOOP_MAX))) {
+      errors.push(`整轮循环次数只能是 0（不限）或 ${LOOP_MIN}–${LOOP_MAX} 的整数`);
+    }
     if (!isIntegerInRange(input.beatsPerGroup, BEATS_MIN, BEATS_MAX)) {
       errors.push(`每组拍数必须是 ${BEATS_MIN}–${BEATS_MAX} 的整数`);
     }
@@ -259,6 +292,7 @@
 
     return {
       bpm: input.bpm,
+      loopCount: loopCount,
       beatsPerGroup: input.beatsPerGroup,
       beatUnit: input.beatUnit,
       accents: accents,
@@ -284,6 +318,7 @@
 
   function structuralSignature(pattern) {
     return JSON.stringify({
+      loopCount: pattern.loopCount,
       beatsPerGroup: pattern.beatsPerGroup,
       accents: pattern.accents,
       segments: pattern.segments.map(function (segment) {
@@ -346,7 +381,7 @@
         return null;
       }
     }
-    if (!isPlainObject(obj) || obj.version !== 1) return null;
+    if (!isPlainObject(obj) || (obj.version !== 1 && obj.version !== STORAGE_VERSION)) return null;
     let draft;
     try {
       draft = validatePattern(obj.draft);
@@ -382,7 +417,75 @@
     if (typeof obj.activeModeId === 'string' && modes.some(function (mode) { return mode.id === obj.activeModeId; })) {
       activeModeId = obj.activeModeId;
     }
-    return { draft: draft, modes: modes, activeModeId: activeModeId };
+    return {
+      draft: draft,
+      modes: modes,
+      activeModeId: activeModeId,
+      storedVersion: obj.version,
+    };
+  }
+
+  /**
+   * 把 v1 的本地状态迁移到 v2：
+   * - 原封不动的旧示例「48 BPM · 14 组提醒练习」升级为新的 20 次循环示例；
+   * - 新增 10 次循环示例；
+   * - 自定义模式、草稿与当前选择全部保留。
+   */
+  function migrateStoredState(parsed) {
+    const next = clone({
+      draft: parsed.draft,
+      modes: parsed.modes,
+      activeModeId: parsed.activeModeId,
+    });
+    const now = new Date().toISOString();
+    const legacy = legacyStarterPattern();
+    const target20 = defaultPattern();
+    const target10 = loopTenPattern();
+    const legacyIndex = next.modes.findIndex(function (mode) {
+      return mode.name === LEGACY_STARTER_NAME && patternsEqual(mode.pattern, legacy);
+    });
+    const draftWasLegacyDefault = patternsEqual(next.draft, legacy);
+    const activeMissing = !next.activeModeId || !next.modes.some(function (mode) { return mode.id === next.activeModeId; });
+
+    if (legacyIndex >= 0) {
+      const legacyMode = next.modes[legacyIndex];
+      const wasActive = legacyMode.id === next.activeModeId;
+      const otherNames = next.modes
+        .filter(function (_mode, index) { return index !== legacyIndex; })
+        .map(function (mode) { return mode.name; });
+      legacyMode.name = uniqueModeName(STARTER_20_NAME, otherNames);
+      legacyMode.pattern = target20;
+      legacyMode.updatedAt = now;
+      if (draftWasLegacyDefault && (wasActive || activeMissing)) next.draft = clone(target20);
+
+      if (next.modes.length < MODES_MAX) {
+        const tenName = uniqueModeName(STARTER_10_NAME, next.modes.map(function (mode) { return mode.name; }));
+        next.modes.splice(legacyIndex + 1, 0, {
+          id: createId('mode'),
+          name: tenName,
+          pattern: target10,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      return next;
+    }
+
+    if (draftWasLegacyDefault && activeMissing) next.draft = clone(target20);
+    const names = next.modes.map(function (mode) { return mode.name; });
+    const starters = [];
+    if (next.modes.length + 2 <= MODES_MAX) {
+      const name20 = uniqueModeName(STARTER_20_NAME, names);
+      names.push(name20);
+      const name10 = uniqueModeName(STARTER_10_NAME, names);
+      starters.push({ id: createId('mode'), name: name20, pattern: target20, createdAt: now, updatedAt: now });
+      starters.push({ id: createId('mode'), name: name10, pattern: target10, createdAt: now, updatedAt: now });
+    } else if (next.modes.length < MODES_MAX) {
+      const name20 = uniqueModeName(STARTER_20_NAME, names);
+      starters.push({ id: createId('mode'), name: name20, pattern: target20, createdAt: now, updatedAt: now });
+    }
+    if (starters.length > 0) next.modes.unshift(...starters);
+    return next;
   }
 
   function buildExportBundle(modes, exportedAt) {
@@ -404,7 +507,7 @@
     if (!isPlainObject(input)) throw new Error('文件内容不是有效的 JSON 对象');
 
     if (input.format === EXPORT_FORMAT) {
-      if (input.version !== EXPORT_VERSION) throw new Error('无法识别该备份的版本');
+      if (input.version !== 1 && input.version !== EXPORT_VERSION) throw new Error('无法识别该备份的版本');
       if (!Array.isArray(input.modes) || input.modes.length === 0) throw new Error('备份文件中没有可导入的模式');
       if (input.modes.length > MODES_MAX) throw new Error(`一次最多导入 ${MODES_MAX} 个模式`);
       return input.modes.map(function (entry, index) {
@@ -469,6 +572,11 @@
       }).filter(Boolean);
       text += `${parts.join('、')}的第一拍会叠加提醒音。`;
     }
+    if (pattern.loopCount > 0) {
+      text += `整轮循环 ${pattern.loopCount} 次，完成最后一轮后自动停止。`;
+    } else {
+      text += '整轮循环不限次数，需要手动停止。';
+    }
     if (pattern.countInGroups > 0) {
       text += `开始前另有 ${pattern.countInGroups} 组预备拍，只数主拍。`;
     }
@@ -478,11 +586,12 @@
   function summarizePattern(pattern) {
     const stats = getStats(pattern);
     const meter = `${pattern.beatsPerGroup}/${pattern.beatUnit}`;
+    const loopText = pattern.loopCount > 0 ? `循环 ${pattern.loopCount} 次` : '循环不限';
     if (pattern.segments.length === 1) {
       const reminders = pattern.segments[0].reminders;
-      return `${pattern.bpm} BPM · ${meter} · ${stats.totalGroups} 组 · ${reminders.length ? `提醒 ${reminders.join('/')}` : '无提醒'}`;
+      return `${pattern.bpm} BPM · ${meter} · ${stats.totalGroups} 组 · ${reminders.length ? `提醒 ${reminders.join('/')}` : '无提醒'} · ${loopText}`;
     }
-    return `${pattern.bpm} BPM · ${meter} · ${stats.segmentCount} 段 / ${stats.totalGroups} 组 · ${stats.totalReminders} 次提醒`;
+    return `${pattern.bpm} BPM · ${meter} · ${stats.segmentCount} 段 / ${stats.totalGroups} 组 · ${stats.totalReminders} 次提醒 · ${loopText}`;
   }
 
   function describeSections(pattern) {
@@ -494,8 +603,9 @@
 
   function autoModeName(pattern) {
     const stats = getStats(pattern);
-    const base = `${pattern.bpm} BPM · ${pattern.beatsPerGroup}/${pattern.beatUnit} · ${stats.totalGroups} 组`;
-    return pattern.segments.length > 1 ? `${base} · ${pattern.segments.length} 段` : base;
+    let name = `${pattern.bpm} BPM · ${pattern.beatsPerGroup}/${pattern.beatUnit} · ${stats.totalGroups} 组`;
+    if (pattern.segments.length > 1) name += ` · ${pattern.segments.length} 段`;
+    return `${name} · ${pattern.loopCount > 0 ? `循环 ${pattern.loopCount} 次` : '循环不限'}`;
   }
 
   function tempoTerm(bpm) {
@@ -595,6 +705,15 @@
     return next;
   }
 
+  function withLoopCount(pattern, count) {
+    const next = clone(pattern);
+    const raw = Number(count);
+    if (!Number.isFinite(raw)) return next;
+    if (raw === 0) next.loopCount = 0;
+    else next.loopCount = clampInt(raw, LOOP_MIN, LOOP_MAX, next.loopCount || 20);
+    return next;
+  }
+
   function addTap(taps, now, resetMs) {
     const threshold = resetMs == null ? 3500 : resetMs;
     const history = Array.isArray(taps) ? taps.filter(Number.isFinite) : [];
@@ -655,8 +774,12 @@
   return {
     APP_NAME: APP_NAME,
     STORAGE_KEY: STORAGE_KEY,
+    STORAGE_VERSION: STORAGE_VERSION,
     EXPORT_FORMAT: EXPORT_FORMAT,
     EXPORT_VERSION: EXPORT_VERSION,
+    STARTER_20_NAME: STARTER_20_NAME,
+    STARTER_10_NAME: STARTER_10_NAME,
+    LEGACY_STARTER_NAME: LEGACY_STARTER_NAME,
     BPM_MIN: BPM_MIN,
     BPM_MAX: BPM_MAX,
     BEATS_MIN: BEATS_MIN,
@@ -669,6 +792,8 @@
     SWING_MIN: SWING_MIN,
     SWING_MAX: SWING_MAX,
     COUNT_IN_MAX: COUNT_IN_MAX,
+    LOOP_MIN: LOOP_MIN,
+    LOOP_MAX: LOOP_MAX,
     VOLUME_MIN: VOLUME_MIN,
     VOLUME_MAX: VOLUME_MAX,
     BEAT_STATES: BEAT_STATES,
@@ -684,7 +809,9 @@
     findSubdivision: findSubdivision,
     subdivisionOffsets: subdivisionOffsets,
     defaultPattern: defaultPattern,
+    loopTenPattern: loopTenPattern,
     alternateStarterPattern: alternateStarterPattern,
+    legacyStarterPattern: legacyStarterPattern,
     createStarterModes: createStarterModes,
     createInitialData: createInitialData,
     createId: createId,
@@ -698,6 +825,7 @@
     uniqueModeName: uniqueModeName,
     makeMode: makeMode,
     parseStoredState: parseStoredState,
+    migrateStoredState: migrateStoredState,
     buildExportBundle: buildExportBundle,
     parseImport: parseImport,
     getStats: getStats,
@@ -717,6 +845,7 @@
     withResetAccents: withResetAccents,
     withBeatStateCycled: withBeatStateCycled,
     withCountIn: withCountIn,
+    withLoopCount: withLoopCount,
     addTap: addTap,
     buildGroups: buildGroups,
   };

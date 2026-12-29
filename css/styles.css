@@ -766,6 +766,37 @@ kbd {
   transform: scale(0.97);
 }
 
+.next-round-btn {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 1px solid rgba(217, 237, 185, 0.38);
+  border-radius: 999px;
+  background: rgba(217, 237, 185, 0.08);
+  color: var(--mint);
+  font-size: 13px;
+  font-weight: 700;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.16s ease, opacity 0.18s ease;
+}
+
+.next-round-btn:hover:not(:disabled) {
+  border-color: rgba(217, 237, 185, 0.7);
+  background: rgba(217, 237, 185, 0.16);
+}
+
+.next-round-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.next-round-btn:disabled {
+  border-color: rgba(247, 241, 223, 0.15);
+  background: rgba(247, 241, 223, 0.03);
+  color: rgba(247, 241, 223, 0.58);
+  cursor: not-allowed;
+}
+
 .transport-meta {
   margin-left: auto;
   color: rgba(247, 241, 223, 0.68);
@@ -917,6 +948,37 @@ kbd {
   align-items: center;
   justify-content: center;
   padding: 1px 0;
+}
+
+.live-step {
+  display: flex;
+  min-height: 35px;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 0 8px;
+  text-align: center;
+}
+
+.live-step[hidden] {
+  display: none !important;
+}
+
+.live-step-kicker {
+  color: rgba(247, 241, 223, 0.76);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  line-height: 1.4;
+}
+
+.live-step-name {
+  max-width: 100%;
+  color: var(--mint);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .pulse-stage {
@@ -1370,6 +1432,111 @@ kbd {
   font-weight: 600;
 }
 
+.round-alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 16px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f9f5eb;
+}
+
+.toggle-control {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 230px;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.toggle-control input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.toggle-track {
+  position: relative;
+  display: block;
+  width: 40px;
+  height: 23px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: #c9bfac;
+  box-shadow: inset 0 1px 2px rgba(20, 40, 30, 0.12);
+  transition: background-color 0.18s ease;
+}
+
+.toggle-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--surface-strong);
+  box-shadow: 0 1px 3px rgba(26, 44, 34, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.toggle-control input:checked + .toggle-track {
+  background: var(--pine-700);
+}
+
+.toggle-control input:checked + .toggle-track .toggle-thumb {
+  transform: translateX(17px);
+}
+
+.toggle-control input:focus-visible + .toggle-track {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.toggle-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.toggle-title {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.toggle-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.mini-btn.round-preview-btn {
+  min-height: 32px;
+  flex: 0 0 auto;
+  padding: 0 10px;
+  border-color: var(--orange-line);
+  background: var(--orange-soft);
+  color: var(--orange-deep);
+}
+
+.mini-btn.round-preview-btn:hover {
+  border-color: var(--orange);
+  background: #fbd7c2;
+}
+
 /* --------------------------------------------------------------------------
    分段与提醒
    -------------------------------------------------------------------------- */
@@ -1617,6 +1784,113 @@ kbd {
   align-items: center;
   gap: 10px 16px;
   margin-top: 18px;
+}
+
+.step-names {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.step-names-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+  margin-bottom: 7px;
+}
+
+.step-names-title {
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.step-names-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: right;
+}
+
+.step-name-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.step-name-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+  cursor: text;
+}
+
+.step-name-info {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.step-name-index {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.step-name-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.step-name-range,
+.step-name-duration {
+  white-space: nowrap;
+}
+
+.step-name-input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  flex: 1 1 70px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--surface-strong);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.step-name-input::placeholder {
+  color: #716e62;
+  font-weight: 400;
+}
+
+.step-name-input:focus-visible {
+  border-color: var(--pine-600);
+  box-shadow: 0 0 0 3px rgba(46, 112, 93, 0.14);
+}
+
+.step-name-item:focus-within {
+  border-color: var(--pine-600);
 }
 
 .plan-tip {
@@ -2793,6 +3067,14 @@ kbd {
   .footer-shortcuts {
     justify-content: flex-start;
   }
+
+  .step-name-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .step-names-note {
+    text-align: left;
+  }
 }
 
 @media (max-width: 659px) {
@@ -2864,6 +3146,15 @@ kbd {
   .tap-btn {
     min-height: 46px;
     padding: 0 12px;
+  }
+
+  .next-round-btn {
+    min-height: 46px;
+    padding: 0 12px;
+  }
+
+  .live-step-name {
+    font-size: 14px;
   }
 
   .transport-meta {

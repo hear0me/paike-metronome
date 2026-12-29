@@ -72,9 +72,10 @@
   // 基础辅助
   // ---------------------------------------------------------------------------
 
-  function previewLive(pattern) {
+  function previewLive(pattern, loopIndex) {
     const segment = pattern.segments[0];
     const reminder = segment.reminders.includes(1);
+    const loop = Number.isInteger(loopIndex) && loopIndex >= 0 ? loopIndex : 0;
     return {
       time: 0,
       isCountIn: false,
@@ -90,7 +91,8 @@
       beatStrength: pattern.accents[0] || 'accent',
       isReminder: reminder,
       alertNow: false,
-      loop: 0,
+      roundAlertNow: false,
+      loop: loop,
       final: false,
     };
   }
@@ -273,7 +275,7 @@
     let parsed = null;
     if (raw) parsed = M.parseStoredState(raw);
     if (parsed) {
-      if (parsed.storedVersion < M.STORAGE_VERSION) {
+      if (parsed.storedVersion === 1) {
         parsed = M.migrateStoredState(parsed);
       }
       state.draft = parsed.draft;
@@ -386,7 +388,7 @@
   function renderPlanHeader() {
     const pattern = state.draft;
     const stats = M.getStats(pattern);
-    $('planStats').textContent = `${stats.segmentCount} 段 · ${stats.totalGroups} 组 · ${stats.totalReminders} 次提醒`;
+    $('planStats').textContent = `${stats.segmentCount} 段 · ${stats.totalGroups} 组 · ${stats.totalReminders} 个组提醒`;
     $('planExplain').textContent = M.explainCycle(pattern);
     const addButton = $('addSegmentBtn');
     addButton.disabled = pattern.segments.length >= M.SEGMENTS_MAX;
@@ -404,9 +406,19 @@
       input.value = loopCount > 0 ? String(loopCount) : '';
     }
     input.setAttribute('aria-valuetext', loopCount > 0 ? `整轮循环 ${loopCount} 次` : '整轮循环不限次数');
-    $('loopHint').textContent = loopCount > 0
+    const roundDuration = formatDuration(M.getStats(pattern).cycleSeconds);
+    const hint = loopCount > 0
       ? `完成 ${loopCount} 轮后自动停止`
       : '循环不限次数，需要手动停止';
+    $('loopHint').textContent = `${hint} · 每轮约 ${roundDuration}`;
+  }
+
+  function renderRoundAlertControl() {
+    const enabled = state.draft.roundAlert;
+    $('roundAlertToggle').checked = enabled;
+    $('roundAlertHint').textContent = enabled
+      ? '每轮第 1 拍响一次独立双铃；若第 1 组也是提醒组，两种提醒会叠加'
+      : '已关闭：每轮开始不再响轮提醒';
   }
 
   function renderBeatChips() {
@@ -453,12 +465,43 @@
     $('playIcon').innerHTML = playing ? icon('stop', 18) : icon('play', 18);
   }
 
+  function syncNextRoundButton() {
+    const button = $('nextRoundBtn');
+    if (!button) return;
+    const live = state.live;
+    const total = state.draft.loopCount;
+    const canSkip = Boolean(state.playing && !state.starting && !state.awaitingFirstBeat
+      && live && !live.isCountIn);
+    const isLastRound = canSkip && total > 0 && live.loop >= total - 1;
+    const label = isLastRound ? '完成练习' : '下一轮';
+    button.disabled = !canSkip;
+    $('nextRoundBtnText').textContent = label;
+    button.setAttribute('aria-label', label);
+    button.title = canSkip
+      ? (isLastRound
+        ? '这是最后一轮：点击直接结束整轮练习'
+        : '跳过当前轮剩余步骤，从下一轮第 1 步第 1 组第 1 拍开始')
+      : '开始练习后可用';
+  }
+
   // ---------------------------------------------------------------------------
   // 渲染：循环、拍号、细分、声音
   // ---------------------------------------------------------------------------
 
+  function updateStepDurations() {
+    const pattern = state.draft;
+    const secondsPerGroup = pattern.beatsPerGroup * 60 / pattern.bpm;
+    document.querySelectorAll('.step-name-duration').forEach(function (node) {
+      const groups = Number(node.dataset.stepGroups) || 0;
+      node.textContent = `约 ${formatDuration(groups * secondsPerGroup)}`;
+    });
+  }
+
   function renderSegments() {
     const pattern = state.draft;
+    const stepCounts = pattern.segments.map(function (segment) {
+      return M.segmentStepRanges(segment).length;
+    });
     $('segmentsContainer').innerHTML = pattern.segments.map(function (segment, segmentIndex) {
       const reminders = new Set(segment.reminders);
       let cells = '';
@@ -472,12 +515,32 @@
       const canMoveUp = segmentIndex > 0;
       const canMoveDown = segmentIndex < pattern.segments.length - 1;
       const canRemove = pattern.segments.length > 1;
+      let stepsBefore = 0;
+      for (let i = 0; i < segmentIndex; i += 1) stepsBefore += stepCounts[i];
+      const steps = M.segmentStepRanges(segment);
+      const stepNames = Array.isArray(pattern.stepNames) && Array.isArray(pattern.stepNames[segmentIndex])
+        ? pattern.stepNames[segmentIndex]
+        : [];
+      const stepRows = steps.map(function (step, stepIndex) {
+        const globalNumber = stepsBefore + stepIndex + 1;
+        const groupCount = step.end - step.start + 1;
+        const rangeText = step.start === step.end ? `第 ${step.start} 组` : `第 ${step.start}–${step.end} 组`;
+        const duration = groupCount * pattern.beatsPerGroup * 60 / pattern.bpm;
+        const nameValue = typeof stepNames[stepIndex] === 'string' ? stepNames[stepIndex] : '';
+        return `<label class="step-name-item">
+          <span class="step-name-info">
+            <span class="step-name-index">第 ${globalNumber} 步</span>
+            <span class="step-name-meta"><span class="step-name-range">${rangeText}</span><span class="step-name-duration" data-step-groups="${groupCount}">约 ${formatDuration(duration)}</span></span>
+          </span>
+          <input type="text" class="step-name-input" data-step-name="${stepIndex}" maxlength="${M.STEP_NAME_MAX}" placeholder="可选" value="${escapeHtml(nameValue)}" aria-label="第 ${globalNumber} 步名称（可选）" autocomplete="off" spellcheck="false">
+        </label>`;
+      }).join('');
       return `<section class="segment-block" data-segment-index="${segmentIndex}" aria-label="第 ${segmentIndex + 1} 段">
         <div class="segment-head">
           <div class="segment-title">
             <span class="seg-index" aria-hidden="true">${String(segmentIndex + 1).padStart(2, '0')}</span>
             <h3>第 ${segmentIndex + 1} 段</h3>
-            <span class="seg-meta">${segment.groups} 组 · ${segment.reminders.length} 次提醒</span>
+            <span class="seg-meta">${segment.groups} 组 · ${segment.reminders.length} 个组提醒</span>
           </div>
           <div class="segment-actions">
             <div class="stepper" role="group" aria-label="第 ${segmentIndex + 1} 段组数">
@@ -493,6 +556,13 @@
           </div>
         </div>
         <div class="group-grid" role="group" aria-label="第 ${segmentIndex + 1} 段提醒组，点击组号切换提醒">${cells}</div>
+        <div class="step-names">
+          <div class="step-names-head">
+            <span class="step-names-title">步骤名称</span>
+            <span class="step-names-note">从第 1 组和每个提醒组开始划分步骤；名称可不填，留空显示“第 N 步”</span>
+          </div>
+          <div class="step-name-list">${stepRows}</div>
+        </div>
       </section>`;
     }).join('');
     applyLiveHighlights();
@@ -695,15 +765,15 @@
     const loopIndex = Number.isInteger(live.loop) ? live.loop : 0;
     const showingBeat = state.playing && !state.starting && !state.awaitingFirstBeat;
     const alertNow = showingBeat && !live.isCountIn && live.isReminder && beatNumber === 1;
+    const roundAlertNow = showingBeat && !live.isCountIn && live.roundAlertNow === true;
     const loopProgress = loopTotal > 0
       ? `第 ${loopIndex + 1} / ${loopTotal} 轮`
       : `第 ${loopIndex + 1} 轮`;
-    const previewLoopText = loopTotal > 0 ? `第 1 / ${loopTotal} 轮` : '循环不限';
     const completedLoops = !state.playing ? state.completedLoops : 0;
 
     let uiState = 'idle';
     let statusText = '准备就绪';
-    let positionText = `第 1 段 · 第 1 / ${pattern.segments[0].groups} 组 · ${previewLoopText}`;
+    let positionText = `第 1 段 · 第 1 / ${pattern.segments[0].groups} 组 · ${loopProgress}`;
     let cueKind = 'idle';
     let cueText = '点击「开始练习」或按空格键';
     let cueHidden = false;
@@ -723,9 +793,14 @@
         uiState = 'playing';
         statusText = '正在练习';
         positionText = `第 ${live.segmentIndex + 1} 段 · 第 ${live.groupInSegment} / ${live.segmentGroups} 组 · ${loopProgress}`;
-        if (alertNow) {
+        if (roundAlertNow) {
           cueKind = 'alert';
-          cueText = `提醒音叠加 · 第 ${live.groupInSegment} 组第 1 拍`;
+          cueText = alertNow
+            ? `第 ${loopIndex + 1} 轮开始 · 轮提醒 + 组提醒`
+            : `第 ${loopIndex + 1} 轮开始 · 轮提醒`;
+        } else if (alertNow) {
+          cueKind = 'alert';
+          cueText = `组提醒叠加 · 第 ${live.groupInSegment} 组第 1 拍`;
         } else if (live.beatStrength === 'mute') {
           cueKind = 'muted';
           cueText = '静音拍 · 在心里延续律动';
@@ -744,7 +819,7 @@
 
     panel.dataset.state = uiState;
     panel.dataset.tone = live.beatStrength || 'accent';
-    panel.dataset.alert = String(alertNow);
+    panel.dataset.alert = String(alertNow || roundAlertNow);
     $('liveStatusText').textContent = statusText;
     $('livePosition').textContent = positionText;
     $('liveBeatLabel').textContent = `第 ${beatNumber} 拍`;
@@ -756,8 +831,21 @@
     cue.classList.toggle('is-hidden', cueHidden);
     $('liveCueText').textContent = cueText;
 
+    const stepInfo = M.getStepInfo(
+      pattern,
+      Number.isInteger(live.segmentIndex) ? live.segmentIndex : 0,
+      Number.isInteger(live.groupInSegment) ? live.groupInSegment : 1
+    );
+    const showStep = Boolean(stepInfo) && uiState !== 'complete' && uiState !== 'countin';
+    $('liveStep').hidden = !showStep;
+    if (showStep) {
+      $('liveStepKicker').textContent = `当前步骤 · 第 ${stepInfo.globalNumber} / ${stepInfo.totalCount} 步`;
+      $('liveStepName').textContent = stepInfo.name;
+    }
+
     applyLiveHighlights();
     if (opt.animate) animatePulse();
+    syncNextRoundButton();
     updateWakeLockUI();
   }
 
@@ -766,6 +854,7 @@
     deferredRender = false;
     renderTempo();
     renderLoopControl();
+    renderRoundAlertControl();
     renderPlanHeader();
     renderSegments();
     renderRhythm();
@@ -876,6 +965,28 @@
     else startPlayback();
   }
 
+  function goToNextRound() {
+    if (!state.playing || state.starting || state.awaitingFirstBeat) return;
+    const live = state.live;
+    if (!live || live.isCountIn || !engine.isScheduling()) return;
+    const currentLoop = Number.isInteger(live.loop) ? live.loop : 0;
+    const targetLoop = currentLoop + 1;
+    const totalLoops = state.draft.loopCount;
+    if (totalLoops > 0 && targetLoop >= totalLoops) {
+      engine.finishNow(currentLoop);
+      return;
+    }
+    if (engine.jumpToLoop(targetLoop)) {
+      state.awaitingFirstBeat = true;
+      state.starting = false;
+      state.completedLoops = 0;
+      state.live = previewLive(state.draft, targetLoop);
+      renderLive();
+      ensureRaf();
+      showToast(`已跳到第 ${targetLoop + 1} 轮。`, 'info', 2000);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // 修改草稿：实时类与结构类
   // ---------------------------------------------------------------------------
@@ -892,6 +1003,8 @@
     engine.updateConfig(state.draft);
     persist();
     renderTempo();
+    renderLoopControl();
+    updateStepDurations();
     renderPlanHeader();
     renderLive();
     updateIndicators();
@@ -1292,6 +1405,7 @@
   function bindEvents() {
     // ---- 播放、速度、打拍 ----
     $('playBtn').addEventListener('click', togglePlayback);
+    $('nextRoundBtn').addEventListener('click', goToNextRound);
     $('bpmDown').addEventListener('click', function (event) { nudgeBpm(-1, event); });
     $('bpmUp').addEventListener('click', function (event) { nudgeBpm(1, event); });
     $('bpmSlider').addEventListener('input', function (event) { setBpm(Number(event.target.value)); });
@@ -1409,6 +1523,35 @@
       });
     });
 
+    // ---- 步骤名称（可选；留空显示“第 N 步”）----
+    segments.addEventListener('input', function (event) {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || input.dataset.stepName === undefined) return;
+      const block = input.closest('.segment-block');
+      if (!block) return;
+      const segmentIndex = Number(block.dataset.segmentIndex);
+      const stepIndex = Number(input.dataset.stepName);
+      state.draft = M.withStepName(state.draft, segmentIndex, stepIndex, input.value);
+      persist();
+      renderLive();
+      updateIndicators();
+    });
+    segments.addEventListener('change', function (event) {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || input.dataset.stepName === undefined) return;
+      const block = input.closest('.segment-block');
+      if (!block) return;
+      const trimmed = input.value.replace(/\s+/g, ' ').trim();
+      if (trimmed === input.value) return;
+      const segmentIndex = Number(block.dataset.segmentIndex);
+      const stepIndex = Number(input.dataset.stepName);
+      input.value = trimmed;
+      state.draft = M.withStepName(state.draft, segmentIndex, stepIndex, trimmed);
+      persist();
+      renderLive();
+      updateIndicators();
+    });
+
     // ---- 整轮循环次数 ----
     $('loopPresets').addEventListener('click', function (event) {
       const button = event.target.closest('[data-loop-count]');
@@ -1437,6 +1580,18 @@
         event.target.value = state.draft.loopCount > 0 ? String(state.draft.loopCount) : '';
         event.target.blur();
       }
+    });
+    $('roundAlertToggle').addEventListener('change', function (event) {
+      const enabled = event.target.checked;
+      if (enabled === state.draft.roundAlert) return;
+      state.draft = { ...state.draft, roundAlert: enabled };
+      state.completedLoops = 0;
+      engine.updateConfig(state.draft);
+      persist();
+      renderRoundAlertControl();
+      renderPlanHeader();
+      renderLive();
+      updateIndicators();
     });
 
     // ---- 拍号与强弱 ----

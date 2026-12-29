@@ -20,7 +20,24 @@ test('默认模式：48 BPM、四拍一组、14 组，第 1/7/9/12 组提醒，�
   assert.match(text, /共 14 组/);
   assert.match(text, /第 1、7、9、12 组的第一拍会叠加提醒音/);
   assert.match(text, /整轮循环 20 次，完成最后一轮后自动停止/);
+  assert.match(text, /每轮开始时另有一次独立的轮提醒/);
+  assert.equal(pattern.roundAlert, true);
   assert.equal(text.includes('速度渐进'), false);
+});
+
+test('每轮开始提醒：默认开启，可关闭，兼容缺失字段与结构签名', () => {
+  const base = M.defaultPattern();
+  assert.equal(base.roundAlert, true);
+  const legacy = { ...base };
+  delete legacy.roundAlert;
+  assert.equal(M.validatePattern(legacy).roundAlert, true, '旧模式缺少字段时默认开启轮提醒');
+  assert.equal(M.validatePattern({ ...base, roundAlert: false }).roundAlert, false);
+  assert.equal(M.validatePattern({ ...base, roundAlert: true }).roundAlert, true);
+  assert.throws(() => M.validatePattern({ ...base, roundAlert: 'yes' }), /每轮开始提醒/);
+  assert.equal(M.structuralSignature({ ...base, roundAlert: false }), M.structuralSignature(base), '开关轮提醒不应重排拍点');
+  assert.equal(M.patternsEqual(base, { ...base, roundAlert: false }), false);
+  assert.match(M.explainCycle({ ...base, roundAlert: false }), /整轮循环 20 次，完成最后一轮后自动停止/);
+  assert.equal(M.explainCycle({ ...base, roundAlert: false }).includes('轮提醒'), false);
 });
 
 test('初始数据：20 次与 10 次循环两个新示例，加上两段示例', () => {
@@ -306,15 +323,15 @@ test('统计与说明：轮长、提醒、有限/不限循环、多段与预备�
   assert.equal(stats.totalReminders, 4);
   assert.equal(stats.totalBeats, 56);
   assert.equal(stats.cycleSeconds, 70);
-  assert.equal(M.summarizePattern(base), '48 BPM · 4/4 · 14 组 · 提醒 1/7/9/12 · 循环 20 次');
+  assert.equal(M.summarizePattern(base), '48 BPM · 4/4 · 14 组 · 组提醒 1/7/9/12 · 循环 20 次 · 每轮提醒');
   assert.match(M.describeSections(base), /第 1 段 14 组 · 提醒 1\/7\/9\/12/);
   assert.equal(M.autoModeName(base), '48 BPM · 4/4 · 14 组 · 循环 20 次');
-  assert.equal(M.summarizePattern(M.withLoopCount(base, 10)), '48 BPM · 4/4 · 14 组 · 提醒 1/7/9/12 · 循环 10 次');
+  assert.equal(M.summarizePattern(M.withLoopCount(base, 10)), '48 BPM · 4/4 · 14 组 · 组提醒 1/7/9/12 · 循环 10 次 · 每轮提醒');
 
-  const noReminders = { ...base, loopCount: 0, segments: [{ groups: 8, reminders: [] }] };
+  const noReminders = { ...base, loopCount: 0, roundAlert: false, segments: [{ groups: 8, reminders: [] }] };
   assert.match(M.explainCycle(noReminders), /尚未指定提醒组/);
   assert.match(M.explainCycle(noReminders), /整轮循环不限次数，需要手动停止/);
-  assert.equal(M.summarizePattern(noReminders), '48 BPM · 4/4 · 8 组 · 无提醒 · 循环不限');
+  assert.equal(M.summarizePattern(noReminders), '48 BPM · 4/4 · 8 组 · 无组提醒 · 循环不限');
   assert.equal(M.autoModeName(noReminders), '48 BPM · 4/4 · 8 组 · 循环不限');
 
   const multi = M.alternateStarterPattern();
@@ -326,7 +343,7 @@ test('统计与说明：轮长、提醒、有限/不限循环、多段与预备�
   assert.match(M.explainCycle(multi), /2 段共 12 组/);
   assert.match(M.explainCycle(multi), /第 1 段的第 4、8 组、第 2 段的第 2、4 组/);
   assert.match(M.explainCycle(multi), /整轮循环不限次数/);
-  assert.equal(M.summarizePattern(multi), '72 BPM · 4/4 · 2 段 / 12 组 · 4 次提醒 · 循环不限');
+  assert.equal(M.summarizePattern(multi), '72 BPM · 4/4 · 2 段 / 12 组 · 4 次组提醒 · 循环不限 · 每轮提醒');
   assert.equal(M.describeSections(multi), '第 1 段 8 组 · 提醒 4/8 ｜ 第 2 段 4 组 · 提醒 2/4');
   assert.equal(M.autoModeName(multi), '72 BPM · 4/4 · 12 组 · 2 段 · 循环不限');
 
@@ -488,17 +505,115 @@ test('v1 → v2 迁移：同名自定义模式不被覆盖；修改过的旧示�
   assert.equal(migrated.draft.bpm, 55);
 });
 
-test('导出备份 v2 与导入解析：兼容 v1 备份、单模式与原始模式', () => {
+test('v2 状态读取：缺少轮提醒字段时默认开启，模式与草稿保留', () => {
+  const initial = M.createInitialData('2026-01-01T00:00:00.000Z');
+  const v2 = {
+    version: 2,
+    draft: { ...initial.draft },
+    modes: initial.modes.map(function (mode) { return { ...mode, pattern: { ...mode.pattern } }; }),
+    activeModeId: initial.activeModeId,
+  };
+  delete v2.draft.roundAlert;
+  delete v2.modes[0].pattern.roundAlert;
+  const parsed = M.parseStoredState(v2);
+  assert.equal(parsed.storedVersion, 2);
+  assert.equal(parsed.modes.length, 3);
+  assert.deepEqual(parsed.modes.map(function (m) { return m.name; }), initial.modes.map(function (m) { return m.name; }));
+  assert.equal(parsed.draft.roundAlert, true);
+  assert.equal(parsed.modes[0].pattern.roundAlert, true);
+  assert.deepEqual(parsed.draft.segments, [{ groups: 14, reminders: [1, 7, 9, 12] }]);
+});
+
+test('步骤由提醒组划分：范围、全局编号与无名称时的回退', () => {
+  const base = M.defaultPattern();
+  assert.deepEqual(M.segmentStepRanges(base.segments[0]), [
+    { index: 0, start: 1, end: 6 },
+    { index: 1, start: 7, end: 8 },
+    { index: 2, start: 9, end: 11 },
+    { index: 3, start: 12, end: 14 },
+  ]);
+  assert.deepEqual(M.segmentStepRanges({ groups: 14, reminders: [6, 8, 12, 14] }).map((r) => [r.start, r.end]), [[1, 5], [6, 7], [8, 11], [12, 13], [14, 14]]);
+  assert.deepEqual(M.segmentStepRanges({ groups: 5, reminders: [] }).map((r) => [r.start, r.end]), [[1, 5]]);
+  assert.deepEqual(M.segmentStepRanges({ groups: 4, reminders: [1, 4] }).map((r) => [r.start, r.end]), [[1, 3], [4, 4]]);
+  assert.deepEqual(M.segmentStepRanges({ groups: 1, reminders: [1] }).map((r) => [r.start, r.end]), [[1, 1]]);
+
+  assert.deepEqual(M.getStepInfo(base, 0, 2), {
+    segmentIndex: 0,
+    localIndex: 0,
+    localNumber: 1,
+    localCount: 4,
+    globalNumber: 1,
+    totalCount: 4,
+    start: 1,
+    end: 6,
+    groupCount: 6,
+    groupOffset: 2,
+    customName: '',
+    name: '第 1 步',
+  });
+  assert.equal(M.getStepInfo(base, 0, 7).globalNumber, 2);
+  assert.equal(M.getStepInfo(base, 0, 7).groupOffset, 1);
+  assert.equal(M.getStepInfo(base, 0, 9).name, '第 3 步');
+  assert.equal(M.getStepInfo(base, 0, 14).globalNumber, 4);
+  assert.equal(M.getStepInfo(base, 0, 14).groupOffset, 3);
+
+  const multi = M.alternateStarterPattern();
+  assert.equal(M.getStepInfo(multi, 0, 1).totalCount, 6);
+  assert.equal(M.getStepInfo(multi, 1, 2).globalNumber, 5);
+  assert.equal(M.getStepInfo(multi, 1, 2).localNumber, 2);
+  assert.equal(M.getStepInfo(multi, 1, 2).name, '第 5 步');
+});
+
+test('步骤名称可选、可自定义：规范化为 24 字，并按步骤起点在结构变化时保留', () => {
+  const base = M.defaultPattern();
+  assert.equal('stepNames' in M.validatePattern(base), false, '未命名时不写入额外字段');
+  let named = M.withStepName(base, 0, 0, '读题干');
+  named = M.withStepName(named, 0, 2, '二选一对比并回归原文');
+  assert.deepEqual(M.validatePattern(named).stepNames, [['读题干', '', '二选一对比并回归原文', '']]);
+  assert.equal(M.structuralSignature(named), M.structuralSignature(base), '步骤名称不应导致节拍重排');
+  assert.equal(M.patternsEqual(base, named), false);
+  assert.equal(M.getStepInfo(named, 0, 9).name, '二选一对比并回归原文');
+  assert.equal(M.getStepInfo(named, 0, 9).customName, '二选一对比并回归原文');
+
+  const weird = M.validatePattern({ ...base, stepNames: [['  a   b  ', 3, 'x'.repeat(30), '']] });
+  assert.equal(weird.stepNames[0][0], 'a b');
+  assert.equal(weird.stepNames[0][1], '');
+  assert.equal(weird.stepNames[0][2], 'x'.repeat(24));
+  assert.equal(weird.stepNames[0][3], '');
+  assert.equal(Array.from(M.withStepName(base, 0, 0, '字'.repeat(30)).stepNames[0][0]).length, 24);
+
+  const removed = M.withReminderToggled(named, 0, 7);
+  assert.deepEqual(removed.stepNames[0], ['读题干', '二选一对比并回归原文', '']);
+  assert.deepEqual(M.segmentStepRanges(removed.segments[0]).map((r) => [r.start, r.end]), [[1, 8], [9, 11], [12, 14]]);
+  const added = M.withReminderToggled(named, 0, 3);
+  assert.deepEqual(added.stepNames[0], ['读题干', '', '', '二选一对比并回归原文', '']);
+  assert.deepEqual(M.segmentStepRanges(added.segments[0]).map((r) => [r.start, r.end]), [[1, 2], [3, 6], [7, 8], [9, 11], [12, 14]]);
+
+  const shorter = M.withSegmentGroups(named, 0, 10);
+  assert.deepEqual(shorter.stepNames[0], ['读题干', '', '二选一对比并回归原文']);
+  const withExtra = M.withAddedSegment(named);
+  assert.equal(withExtra.stepNames.length, 2);
+  assert.deepEqual(withExtra.stepNames[1], ['']);
+  const moved = M.withMovedSegment(withExtra, 1, -1);
+  assert.deepEqual(moved.stepNames[0], ['']);
+  assert.equal(moved.stepNames[1][0], '读题干');
+  const removedSegment = M.withRemovedSegment(moved, 0);
+  assert.equal(removedSegment.stepNames.length, 1);
+  assert.equal(removedSegment.stepNames[0][0], '读题干');
+});
+
+test('导出备份 v3 与导入解析：兼容 v1/v2 备份、单模式与原始模式', () => {
   const initial = M.createInitialData('2026-01-01T00:00:00.000Z');
   const bundle = M.buildExportBundle(initial.modes, '2026-02-02T00:00:00.000Z');
   assert.equal(bundle.format, 'paike.metronome');
   assert.equal(bundle.version, M.EXPORT_VERSION);
-  assert.equal(bundle.version, 2);
+  assert.equal(bundle.version, 3);
   assert.equal(bundle.exportedAt, '2026-02-02T00:00:00.000Z');
   assert.equal(bundle.modes.length, 3);
   assert.deepEqual(Object.keys(bundle.modes[0]).sort(), ['name', 'pattern']);
   assert.equal(bundle.modes[0].pattern.loopCount, 20);
   assert.equal(bundle.modes[1].pattern.loopCount, 10);
+  assert.equal(bundle.modes[0].pattern.roundAlert, true);
   const imported = M.parseImport(JSON.parse(JSON.stringify(bundle)));
   assert.equal(imported.length, 3);
   assert.equal(imported[2].name, '两段循环 · 72 BPM');
@@ -516,7 +631,20 @@ test('导出备份 v2 与导入解析：兼容 v1 备份、单模式与原始模
   assert.equal(importedV1.length, 1);
   assert.equal(importedV1[0].name, '旧备份模式');
   assert.equal(importedV1[0].pattern.loopCount, 0);
+  assert.equal(importedV1[0].pattern.roundAlert, true);
   assert.deepEqual(importedV1[0].pattern.segments[0].reminders, [6, 8, 12, 14]);
+
+  const v2Pattern = M.defaultPattern();
+  delete v2Pattern.roundAlert;
+  const v2Bundle = {
+    format: 'paike.metronome',
+    version: 2,
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    modes: [{ name: 'v2 旧备份', pattern: v2Pattern }],
+  };
+  const importedV2 = M.parseImport(v2Bundle);
+  assert.equal(importedV2[0].name, 'v2 旧备份');
+  assert.equal(importedV2[0].pattern.roundAlert, true);
 
   const single = M.parseImport({ name: '单个模式', pattern: M.defaultPattern() });
   assert.equal(single[0].name, '单个模式');
@@ -528,15 +656,15 @@ test('导出备份 v2 与导入解析：兼容 v1 备份、单模式与原始模
   assert.throws(() => M.parseImport('text'), /对象/);
   assert.throws(() => M.parseImport({ format: 'other', modes: [] }), /无法识别/);
   assert.throws(() => M.parseImport({ format: 'paike.metronome', version: 99, modes: [] }), /版本/);
-  assert.throws(() => M.parseImport({ format: 'paike.metronome', version: 2, modes: [] }), /没有可导入/);
+  assert.throws(() => M.parseImport({ format: 'paike.metronome', version: 3, modes: [] }), /没有可导入/);
   assert.throws(() => M.parseImport({
     format: 'paike.metronome',
-    version: 2,
+    version: 3,
     modes: [bundle.modes[0], { name: '坏的', pattern: { ...M.defaultPattern(), bpm: 999 } }],
   }), /第 2 个模式无效：.*BPM/);
   assert.throws(() => M.parseImport({
     format: 'paike.metronome',
-    version: 2,
+    version: 3,
     modes: [{ name: '坏的循环', pattern: { ...M.defaultPattern(), loopCount: 100 } }],
   }), /整轮循环次数/);
   assert.throws(() => M.parseImport({ name: 'x', pattern: { ...M.defaultPattern(), segments: [] } }), /模式数据无效/);

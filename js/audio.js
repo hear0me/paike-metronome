@@ -265,6 +265,11 @@
       const strength = config.accents[beatIndex] || 'normal';
       const beatDuration = 60 / config.bpm;
       const alertNow = !group.isCountIn && group.isReminder && beatIndex === 0;
+      const roundAlertNow = !group.isCountIn
+        && config.roundAlert
+        && beatIndex === 0
+        && group.segmentIndex === 0
+        && group.groupInSegment === 1;
       const finalBeat = !group.isCountIn
         && config.loopCount > 0
         && this._loopCount === config.loopCount - 1
@@ -287,6 +292,9 @@
         if (alertNow && config.alertVolume > 0) {
           this._playAlert(time, config);
         }
+        if (roundAlertNow && config.alertVolume > 0) {
+          this._playRoundAlert(time, config);
+        }
       }
 
       this._visualQueue.push({
@@ -304,6 +312,7 @@
         beatStrength: strength,
         isReminder: group.isReminder,
         alertNow: alertNow,
+        roundAlertNow: roundAlertNow,
         loop: this._loopCount,
         final: finalBeat,
       });
@@ -377,6 +386,44 @@
       this._loopCount = 0;
     }
 
+    /** 手动跳到指定轮（loopIndex 从 0 起算），跳过当前轮剩余内容。 */
+    jumpToLoop(loopIndex) {
+      if (!this.ctx || !this._scheduling || !Number.isInteger(loopIndex) || loopIndex < 0) return false;
+      if (this.config.loopCount > 0 && loopIndex >= this.config.loopCount) return false;
+      this._cancelScheduledNodes();
+      this._visualQueue = [];
+      this._resetSequence();
+      this._groupPos = this._patternStart;
+      this._loopCount = loopIndex;
+      this._nextBeatTime = this.ctx.currentTime + START_DELAY;
+      this._lastScheduledBeatTime = null;
+      this._schedule();
+      this._ensureScheduleTimer();
+      return true;
+    }
+
+    /** “下一轮”按钮用在最后一轮时：立即结束并进入完成状态。 */
+    finishNow(lastLoopIndex) {
+      if (!this._running && !this._scheduling) return false;
+      const finalIndex = Number.isInteger(lastLoopIndex) ? lastLoopIndex : Math.max(0, this._loopCount - 1);
+      const time = this.ctx ? this.ctx.currentTime : 0;
+      this._clearScheduleTimer();
+      this._cancelScheduledNodes();
+      this._visualQueue = [];
+      this._running = false;
+      this._scheduling = false;
+      this._sequenceExhausted = false;
+      this._groups = [];
+      this._patternStart = 0;
+      this._groupPos = 0;
+      this._beatIndex = 0;
+      this._nextBeatTime = 0;
+      this._lastScheduledBeatTime = null;
+      this._loopCount = 0;
+      this.onComplete({ final: true, loop: finalIndex, time: time });
+      return true;
+    }
+
     getDebugInfo() {
       const queue = this._visualQueue.map((event) => ({
         time: event.time,
@@ -390,6 +437,7 @@
         beatStrength: event.beatStrength,
         isReminder: event.isReminder,
         alertNow: event.alertNow,
+        roundAlertNow: event.roundAlertNow,
         loop: event.loop,
         final: event.final,
       }));
@@ -417,6 +465,8 @@
       const time = ctx.currentTime + 0.025;
       if (kind === 'alert') {
         this._playAlert(time, this.config);
+      } else if (kind === 'round') {
+        this._playRoundAlert(time, this.config);
       } else if (kind === 'sub') {
         this._playSub(time, this.config);
       } else {
@@ -602,6 +652,15 @@
         this._bellNote(time, 1568, 0.42, 0.34, dest);
         this._bellNote(time + 0.088, 2349.3, 0.46, 0.36, dest);
       }
+    }
+
+    _playRoundAlert(time, config) {
+      const dest = this.alertBus;
+      // 轮铃：E6 → B5 下行两音，再叠一个低八度作厚度；
+      // 与组提醒的清铃（上行）、风铃（三音）、钟声（长鸣）都能明显区分。
+      this._bellNote(time, 1318.51, 0.32, 0.2, dest);
+      this._bellNote(time + 0.115, 987.77, 0.4, 0.3, dest);
+      this._bellNote(time + 0.115, 493.88, 0.08, 0.22, dest);
     }
   }
 

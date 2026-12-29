@@ -11,9 +11,9 @@
 
   const APP_NAME = '拍刻';
   const STORAGE_KEY = 'paike.metronome.v1';
-  const STORAGE_VERSION = 2;
+  const STORAGE_VERSION = 3;
   const EXPORT_FORMAT = 'paike.metronome';
-  const EXPORT_VERSION = 2;
+  const EXPORT_VERSION = 3;
 
   const BPM_MIN = 20;
   const BPM_MAX = 300;
@@ -31,6 +31,7 @@
   const VOLUME_MAX = 100;
   const LOOP_MIN = 1;
   const LOOP_MAX = 99;
+  const STEP_NAME_MAX = 24;
 
   const STARTER_20_NAME = '14 组提醒 · 循环 20 次';
   const STARTER_10_NAME = '14 组提醒 · 循环 10 次';
@@ -126,10 +127,35 @@
     return { groups: groups, reminders: reminders ? reminders.slice() : [] };
   }
 
+  /**
+   * 一个分段内的“步骤”由提醒组划分：
+   * 第 1 组总是第 1 步的起点，每个提醒组（大于 1）再开启一个新步骤。
+   * 例如 14 组、提醒 1/7/9/12 → 步骤范围为 1–6、7–8、9–11、12–14。
+   */
+  function segmentStepRanges(segment) {
+    if (!segment || !Number.isInteger(segment.groups) || segment.groups < 1) return [];
+    const starts = [1];
+    const reminders = Array.isArray(segment.reminders) ? segment.reminders : [];
+    reminders.forEach(function (value) {
+      if (Number.isInteger(value) && value > 1 && value <= segment.groups && !starts.includes(value)) {
+        starts.push(value);
+      }
+    });
+    starts.sort(function (a, b) { return a - b; });
+    return starts.map(function (start, index) {
+      return {
+        index: index,
+        start: start,
+        end: index + 1 < starts.length ? starts[index + 1] - 1 : segment.groups,
+      };
+    });
+  }
+
   function defaultPattern() {
     return {
       bpm: 48,
       loopCount: 20,
+      roundAlert: true,
       beatsPerGroup: 4,
       beatUnit: 4,
       accents: ['accent', 'normal', 'normal', 'normal'],
@@ -224,11 +250,13 @@
     if (!isPlainObject(input)) throw new Error('模式数据必须是一个对象');
     const errors = [];
     const loopCount = input.loopCount === undefined ? 0 : input.loopCount;
+    const roundAlert = input.roundAlert === undefined ? true : input.roundAlert;
 
     if (!isIntegerInRange(input.bpm, BPM_MIN, BPM_MAX)) errors.push('BPM 必须是 20–300 的整数');
     if (!(loopCount === 0 || isIntegerInRange(loopCount, LOOP_MIN, LOOP_MAX))) {
       errors.push(`整轮循环次数只能是 0（不限）或 ${LOOP_MIN}–${LOOP_MAX} 的整数`);
     }
+    if (typeof roundAlert !== 'boolean') errors.push('每轮开始提醒只能是开启或关闭');
     if (!isIntegerInRange(input.beatsPerGroup, BEATS_MIN, BEATS_MAX)) {
       errors.push(`每组拍数必须是 ${BEATS_MIN}–${BEATS_MAX} 的整数`);
     }
@@ -290,9 +318,10 @@
       throw error;
     }
 
-    return {
+    const result = {
       bpm: input.bpm,
       loopCount: loopCount,
+      roundAlert: roundAlert,
       beatsPerGroup: input.beatsPerGroup,
       beatUnit: input.beatUnit,
       accents: accents,
@@ -306,6 +335,24 @@
       countInGroups: input.countInGroups,
       segments: segments,
     };
+
+    const rawStepNames = Array.isArray(input.stepNames) ? input.stepNames : [];
+    let hasStepNames = false;
+    const normalizedStepNames = segments.map(function (segment, segmentIndex) {
+      const ranges = segmentStepRanges(segment);
+      const rawRow = Array.isArray(rawStepNames[segmentIndex]) ? rawStepNames[segmentIndex] : [];
+      const row = ranges.map(function (_range, stepIndex) {
+        let name = typeof rawRow[stepIndex] === 'string'
+          ? rawRow[stepIndex].replace(/\s+/g, ' ').trim()
+          : '';
+        name = Array.from(name).slice(0, STEP_NAME_MAX).join('');
+        if (name) hasStepNames = true;
+        return name;
+      });
+      return row;
+    });
+    if (hasStepNames) result.stepNames = normalizedStepNames;
+    return result;
   }
 
   function patternsEqual(a, b) {
@@ -381,7 +428,7 @@
         return null;
       }
     }
-    if (!isPlainObject(obj) || (obj.version !== 1 && obj.version !== STORAGE_VERSION)) return null;
+    if (!isPlainObject(obj) || ![1, 2, STORAGE_VERSION].includes(obj.version)) return null;
     let draft;
     try {
       draft = validatePattern(obj.draft);
@@ -507,7 +554,7 @@
     if (!isPlainObject(input)) throw new Error('文件内容不是有效的 JSON 对象');
 
     if (input.format === EXPORT_FORMAT) {
-      if (input.version !== 1 && input.version !== EXPORT_VERSION) throw new Error('无法识别该备份的版本');
+      if (![1, 2, EXPORT_VERSION].includes(input.version)) throw new Error('无法识别该备份的版本');
       if (!Array.isArray(input.modes) || input.modes.length === 0) throw new Error('备份文件中没有可导入的模式');
       if (input.modes.length > MODES_MAX) throw new Error(`一次最多导入 ${MODES_MAX} 个模式`);
       return input.modes.map(function (entry, index) {
@@ -577,6 +624,9 @@
     } else {
       text += '整轮循环不限次数，需要手动停止。';
     }
+    if (pattern.roundAlert) {
+      text += '每轮开始时另有一次独立的轮提醒。';
+    }
     if (pattern.countInGroups > 0) {
       text += `开始前另有 ${pattern.countInGroups} 组预备拍，只数主拍。`;
     }
@@ -587,11 +637,12 @@
     const stats = getStats(pattern);
     const meter = `${pattern.beatsPerGroup}/${pattern.beatUnit}`;
     const loopText = pattern.loopCount > 0 ? `循环 ${pattern.loopCount} 次` : '循环不限';
+    const roundText = pattern.roundAlert ? ' · 每轮提醒' : '';
     if (pattern.segments.length === 1) {
       const reminders = pattern.segments[0].reminders;
-      return `${pattern.bpm} BPM · ${meter} · ${stats.totalGroups} 组 · ${reminders.length ? `提醒 ${reminders.join('/')}` : '无提醒'} · ${loopText}`;
+      return `${pattern.bpm} BPM · ${meter} · ${stats.totalGroups} 组 · ${reminders.length ? `组提醒 ${reminders.join('/')}` : '无组提醒'} · ${loopText}${roundText}`;
     }
-    return `${pattern.bpm} BPM · ${meter} · ${stats.segmentCount} 段 / ${stats.totalGroups} 组 · ${stats.totalReminders} 次提醒 · ${loopText}`;
+    return `${pattern.bpm} BPM · ${meter} · ${stats.segmentCount} 段 / ${stats.totalGroups} 组 · ${stats.totalReminders} 次组提醒 · ${loopText}${roundText}`;
   }
 
   function describeSections(pattern) {
@@ -613,13 +664,85 @@
     return `${term.name} · ${term.zh}`;
   }
 
+  function remapSegmentStepNames(next, segmentIndex, previousSegment) {
+    if (!Array.isArray(next.stepNames)) return;
+    const previousRanges = segmentStepRanges(previousSegment);
+    const previousRow = Array.isArray(next.stepNames[segmentIndex]) ? next.stepNames[segmentIndex] : [];
+    const nameByStart = new Map();
+    previousRanges.forEach(function (range, index) {
+      const value = typeof previousRow[index] === 'string'
+        ? previousRow[index].replace(/\s+/g, ' ').trim()
+        : '';
+      if (value) nameByStart.set(range.start, value);
+    });
+    next.stepNames[segmentIndex] = segmentStepRanges(next.segments[segmentIndex]).map(function (range) {
+      return nameByStart.get(range.start) || '';
+    });
+  }
+
+  function getStepInfo(pattern, segmentIndex, groupNumber) {
+    if (!pattern || !pattern.segments[segmentIndex]) return null;
+    const allRanges = pattern.segments.map(function (segment) { return segmentStepRanges(segment); });
+    const totalCount = allRanges.reduce(function (sum, ranges) { return sum + ranges.length; }, 0);
+    let globalBefore = 0;
+    for (let i = 0; i < segmentIndex; i += 1) globalBefore += allRanges[i].length;
+    const ranges = allRanges[segmentIndex];
+    if (ranges.length === 0) return null;
+    const group = Number.isFinite(Number(groupNumber)) ? Number(groupNumber) : 1;
+    let localIndex = ranges.findIndex(function (range) { return group >= range.start && group <= range.end; });
+    if (localIndex < 0) localIndex = 0;
+    const range = ranges[localIndex];
+    const row = Array.isArray(pattern.stepNames) && Array.isArray(pattern.stepNames[segmentIndex])
+      ? pattern.stepNames[segmentIndex]
+      : [];
+    const customName = typeof row[localIndex] === 'string'
+      ? row[localIndex].replace(/\s+/g, ' ').trim()
+      : '';
+    const globalNumber = globalBefore + localIndex + 1;
+    return {
+      segmentIndex: segmentIndex,
+      localIndex: localIndex,
+      localNumber: localIndex + 1,
+      localCount: ranges.length,
+      globalNumber: globalNumber,
+      totalCount: totalCount,
+      start: range.start,
+      end: range.end,
+      groupCount: range.end - range.start + 1,
+      groupOffset: Math.min(Math.max(group, range.start), range.end) - range.start + 1,
+      customName: customName,
+      name: customName || `第 ${globalNumber} 步`,
+    };
+  }
+
+  function withStepName(pattern, segmentIndex, stepIndex, rawName) {
+    const next = clone(pattern);
+    const segment = next.segments[segmentIndex];
+    if (!segment) return next;
+    const ranges = segmentStepRanges(segment);
+    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= ranges.length) return next;
+    const oldStepNames = Array.isArray(next.stepNames) ? next.stepNames : [];
+    const rows = next.segments.map(function (seg, index) {
+      const oldRow = Array.isArray(oldStepNames[index]) ? oldStepNames[index] : [];
+      return segmentStepRanges(seg).map(function (_range, i) {
+        return typeof oldRow[i] === 'string' ? oldRow[i] : '';
+      });
+    });
+    let value = String(rawName == null ? '' : rawName).replace(/[\r\n]+/g, ' ');
+    rows[segmentIndex][stepIndex] = Array.from(value).slice(0, STEP_NAME_MAX).join('');
+    next.stepNames = rows;
+    return next;
+  }
+
   function withSegmentGroups(pattern, segmentIndex, groups) {
     const next = clone(pattern);
     const segment = next.segments[segmentIndex];
     if (!segment) return next;
+    const previousSegment = { groups: segment.groups, reminders: segment.reminders.slice() };
     const count = clampInt(groups, GROUPS_MIN, GROUPS_MAX, segment.groups);
     segment.groups = count;
     segment.reminders = segment.reminders.filter(function (value) { return value <= count; });
+    remapSegmentStepNames(next, segmentIndex, previousSegment);
     return next;
   }
 
@@ -631,9 +754,12 @@
     if (!Number.isFinite(number) || number < 1 || number > segment.groups) return next;
     const exists = segment.reminders.includes(number);
     const shouldAdd = typeof forceOn === 'boolean' ? forceOn : !exists;
+    if (shouldAdd === exists) return next;
+    const previousSegment = { groups: segment.groups, reminders: segment.reminders.slice() };
     if (shouldAdd && !exists) segment.reminders.push(number);
     if (!shouldAdd && exists) segment.reminders = segment.reminders.filter(function (value) { return value !== number; });
     segment.reminders.sort(function (a, b) { return a - b; });
+    remapSegmentStepNames(next, segmentIndex, previousSegment);
     return next;
   }
 
@@ -642,6 +768,9 @@
     if (next.segments.length >= SEGMENTS_MAX) return next;
     const count = clampInt(groups == null ? 4 : groups, GROUPS_MIN, GROUPS_MAX, 4);
     next.segments.push(makeSegment(count, []));
+    if (Array.isArray(next.stepNames)) {
+      next.stepNames.push(segmentStepRanges(next.segments[next.segments.length - 1]).map(function () { return ''; }));
+    }
     return next;
   }
 
@@ -649,6 +778,7 @@
     const next = clone(pattern);
     if (next.segments.length <= 1 || !next.segments[segmentIndex]) return next;
     next.segments.splice(segmentIndex, 1);
+    if (Array.isArray(next.stepNames)) next.stepNames.splice(segmentIndex, 1);
     return next;
   }
 
@@ -658,6 +788,10 @@
     if (!next.segments[segmentIndex] || !next.segments[target]) return next;
     const moved = next.segments.splice(segmentIndex, 1)[0];
     next.segments.splice(target, 0, moved);
+    if (Array.isArray(next.stepNames)) {
+      const movedNames = next.stepNames.splice(segmentIndex, 1)[0];
+      next.stepNames.splice(target, 0, Array.isArray(movedNames) ? movedNames : []);
+    }
     return next;
   }
 
@@ -794,6 +928,7 @@
     COUNT_IN_MAX: COUNT_IN_MAX,
     LOOP_MIN: LOOP_MIN,
     LOOP_MAX: LOOP_MAX,
+    STEP_NAME_MAX: STEP_NAME_MAX,
     VOLUME_MIN: VOLUME_MIN,
     VOLUME_MAX: VOLUME_MAX,
     BEAT_STATES: BEAT_STATES,
@@ -817,6 +952,7 @@
     createId: createId,
     defaultAccentsForMeter: defaultAccentsForMeter,
     resizeAccents: resizeAccents,
+    segmentStepRanges: segmentStepRanges,
     validatePattern: validatePattern,
     patternsEqual: patternsEqual,
     structuralSignature: structuralSignature,
@@ -846,6 +982,8 @@
     withBeatStateCycled: withBeatStateCycled,
     withCountIn: withCountIn,
     withLoopCount: withLoopCount,
+    getStepInfo: getStepInfo,
+    withStepName: withStepName,
     addTap: addTap,
     buildGroups: buildGroups,
   };

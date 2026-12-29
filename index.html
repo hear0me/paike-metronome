@@ -100,6 +100,10 @@
               <span>打拍定速</span>
               <kbd>T</kbd>
             </button>
+            <button type="button" class="next-round-btn" id="nextRoundBtn" disabled title="开始练习后可用">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5 13 12l-8 5.5z" fill="currentColor" stroke="none"/><path d="M18 6v12"/></svg>
+              <span id="nextRoundBtnText">下一轮</span>
+            </button>
             <span class="transport-meta" id="transportMeta">整轮 14 组 × 20 轮 · 约 23 分 20 秒</span>
           </div>
 
@@ -121,6 +125,11 @@
                 </span>
               </div>
               <span class="live-position" id="livePosition">第 1 段 · 第 1 / 14 组 · 第 1 / 20 轮</span>
+            </div>
+
+            <div class="live-step" id="liveStep" hidden>
+              <span class="live-step-kicker" id="liveStepKicker">当前步骤 · 第 1 / 4 步</span>
+              <strong class="live-step-name" id="liveStepName">第 1 步</strong>
             </div>
 
             <div class="pulse-center">
@@ -157,7 +166,7 @@
               <p class="eyebrow">PRACTICE MAP · 循环设计</p>
               <h2 class="section-title" id="planTitle">分段与提醒</h2>
             </div>
-            <span class="stat-pill" id="planStats">1 段 · 14 组 · 4 次提醒</span>
+            <span class="stat-pill" id="planStats">1 段 · 14 组 · 4 个组提醒</span>
           </div>
 
           <div class="active-mode-row">
@@ -171,7 +180,7 @@
           <div class="loop-control" id="loopControl">
             <div class="loop-copy">
               <span class="loop-title">整轮循环次数</span>
-              <span class="loop-sub" id="loopHint">完成 20 轮后自动停止</span>
+              <span class="loop-sub" id="loopHint">完成 20 轮后自动停止 · 每轮约 1 分 10 秒</span>
             </div>
             <div class="loop-actions">
               <div class="segmented" id="loopPresets" role="group" aria-label="整轮循环次数预设">
@@ -187,6 +196,18 @@
             </div>
           </div>
 
+          <div class="round-alert-row">
+            <label class="toggle-control" for="roundAlertToggle">
+              <input type="checkbox" id="roundAlertToggle" checked>
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+              <span class="toggle-copy">
+                <span class="toggle-title">每轮开始提醒</span>
+                <span class="toggle-sub" id="roundAlertHint">每轮第 1 拍响一次独立双铃；若第 1 组也是提醒组，两种提醒会叠加</span>
+              </span>
+            </label>
+            <button type="button" class="mini-btn round-preview-btn" data-preview="round" title="试听每轮开始提醒的独立双铃">试听轮提醒</button>
+          </div>
+
           <div class="segments" id="segmentsContainer"></div>
 
           <div class="plan-footer">
@@ -194,7 +215,7 @@
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
               <span>添加分段</span>
             </button>
-            <p class="plan-tip">点击组号可切换提醒组。提醒只叠加在该组第 1 拍上，不替代原有的重读 / 弱读；组号从每段的第 1 组起算。</p>
+            <p class="plan-tip">点击组号可切换提醒组。提醒只叠加在该组第 1 拍上，不替代原有的重读 / 弱读；提醒组同时划分步骤，组号从每段的第 1 组起算。</p>
           </div>
         </section>
 
@@ -298,11 +319,11 @@
           <div class="section-head">
             <div>
               <p class="eyebrow">SOUND &amp; MIX</p>
-              <h2 class="section-title" id="soundTitle">三种声音，各司其职</h2>
+              <h2 class="section-title" id="soundTitle">四种声音，各司其职</h2>
             </div>
           </div>
 
-          <p class="card-sub">重读、弱读由拍点音色决定；提醒音色独立选择，并叠加在组首第一拍上。</p>
+          <p class="card-sub">重读、弱读由拍点音色决定；组提醒与轮提醒各有独立的音色层，分别叠加在提醒组首拍与每轮第 1 拍上。</p>
 
           <div class="sound-pickers">
             <div class="picker-box picker-beat">
@@ -316,12 +337,12 @@
               </div>
             </div>
             <div class="picker-box picker-alert">
-              <label for="alertSoundSelect">提醒音色</label>
+              <label for="alertSoundSelect">组提醒音色</label>
               <div class="select-shell">
                 <select id="alertSoundSelect" class="select"></select>
               </div>
-              <div class="sound-actions" role="group" aria-label="试听提醒音色">
-                <button type="button" class="mini-btn preview-btn preview-alert" data-preview="alert">试听提醒</button>
+              <div class="sound-actions" role="group" aria-label="试听组提醒音色">
+                <button type="button" class="mini-btn preview-btn preview-alert" data-preview="alert">试听组提醒</button>
               </div>
             </div>
           </div>
@@ -338,7 +359,7 @@
               <output for="subVolume" id="subVolumeOut">55%</output>
             </div>
             <div class="volume-row alert-volume">
-              <label for="alertVolume">提醒音量</label>
+              <label for="alertVolume" title="组提醒与轮提醒共用此音量">提醒音量</label>
               <input class="range light range-orange" id="alertVolume" data-volume="alertVolume" type="range" min="0" max="100" step="1" value="85">
               <output for="alertVolume" id="alertVolumeOut">85%</output>
             </div>

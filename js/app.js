@@ -14,6 +14,7 @@
 
   const ICON_PATHS = {
     play: '<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/>',
+    pause: '<rect x="7" y="5" width="3.6" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2" fill="currentColor" stroke="none"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>',
     bell: '<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -29,7 +30,13 @@
     modes: [],
     activeModeId: null,
     storageOK: true,
+    storageLoad: 'fresh',
+    storageRecovery: null,
+    storageSavedAt: null,
+    storageEventSavedAt: null,
     playing: false,
+    paused: false,
+    pauseBusy: false,
     starting: false,
     awaitingFirstBeat: false,
     completedLoops: 0,
@@ -144,7 +151,7 @@
   function updateWakeLockUI() {
     const chip = $('wakeChip');
     if (!chip) return;
-    if (!state.playing) {
+    if (!state.playing || state.paused) {
       chip.hidden = true;
       chip.dataset.state = 'idle';
       return;
@@ -180,7 +187,7 @@
   }
 
   async function acquireWakeLock() {
-    if (!state.playing || document.visibilityState !== 'visible') {
+    if (!state.playing || state.paused || document.visibilityState !== 'visible') {
       updateWakeLockUI();
       return;
     }
@@ -199,7 +206,7 @@
     try {
       const sentinel = await navigator.wakeLock.request('screen');
       wakeLockPending = false;
-      if (!state.playing || document.visibilityState !== 'visible' || wakeLockSentinel) {
+      if (!state.playing || state.paused || document.visibilityState !== 'visible' || wakeLockSentinel) {
         try { await sentinel.release(); } catch (_error) {}
         updateWakeLockUI();
         return;
@@ -236,6 +243,7 @@
 
   function handleWakeVisibilityChange() {
     if (!state.playing) return;
+    if (state.paused) return;
     if (document.visibilityState === 'visible') acquireWakeLock();
     else updateWakeLockUI();
   }
@@ -264,51 +272,232 @@
   // 持久化
   // ---------------------------------------------------------------------------
 
-  function loadState() {
-    let raw = null;
-    let storageOK = true;
+  function applyDefaultState() {
+    const initial = M.createInitialData();
+    state.draft = initial.draft;
+    state.modes = initial.modes;
+    state.activeModeId = initial.activeModeId;
+  }
+
+  function preserveRescue(raw, source) {
+    if (!raw) return;
     try {
-      raw = window.localStorage.getItem(M.STORAGE_KEY);
+      const record = JSON.stringify({
+        preservedAt: new Date().toISOString(),
+        source: source,
+        raw: raw,
+      });
+      if (window.localStorage.getItem(M.RESCUE_STORAGE_KEY) !== record) {
+        window.localStorage.setItem(M.RESCUE_STORAGE_KEY, record);
+      }
+    } catch (_error) {
+      // 恢复副本写不进去时仍保留原来的存储内容，不做覆盖。
+    }
+  }
+
+  function collectStoredCandidates() {
+    let storageOK = true;
+    let primaryRaw = null;
+    let backupRaw = null;
+    let legacyRaw = null;
+    try {
+      primaryRaw = window.localStorage.getItem(M.STORAGE_KEY);
+      backupRaw = window.localStorage.getItem(M.STORAGE_BACKUP_KEY);
+      legacyRaw = window.localStorage.getItem(M.LEGACY_STORAGE_KEY);
     } catch (_error) {
       storageOK = false;
     }
-    let parsed = null;
-    if (raw) parsed = M.parseStoredState(raw);
-    if (parsed) {
-      if (parsed.storedVersion === 1) {
-        parsed = M.migrateStoredState(parsed);
+    if (!storageOK) {
+      return { storageOK: false, candidates: [], hadRaw: false };
+    }
+    const candidates = [];
+    const sources = [
+      ['primary', primaryRaw],
+      ['backup', backupRaw],
+      ['legacy', legacyRaw],
+    ];
+    sources.forEach(function (entry) {
+      const source = entry[0];
+      const raw = entry[1];
+      if (!raw) return;
+      let parsed = null;
+      try {
+        parsed = M.parseStoredState(raw);
+      } catch (_error) {
+        parsed = null;
       }
+      if (parsed) candidates.push({ source: source, raw: raw, parsed: parsed });
+      else preserveRescue(raw, source);
+    });
+    const sourceRank = { primary: 0, backup: 1, legacy: 2 };
+    candidates.sort(function (a, b) {
+      const ta = a.parsed.savedAt ? Date.parse(a.parsed.savedAt) : 0;
+      const tb = b.parsed.savedAt ? Date.parse(b.parsed.savedAt) : 0;
+      const safeA = Number.isFinite(ta) ? ta : 0;
+      const safeB = Number.isFinite(tb) ? tb : 0;
+      if (safeB !== safeA) return safeB - safeA;
+      return sourceRank[a.source] - sourceRank[b.source];
+    });
+    return {
+      storageOK: true,
+      candidates: candidates,
+      hadRaw: Boolean(primaryRaw || backupRaw || legacyRaw),
+    };
+  }
+
+  function loadState() {
+    const collected = collectStoredCandidates();
+    state.storageOK = collected.storageOK;
+    if (!collected.storageOK) {
+      state.storageLoad = 'unavailable';
+      applyDefaultState();
+      return;
+    }
+    if (collected.candidates.length === 0) {
+      state.storageLoad = collected.hadRaw ? 'unreadable' : 'fresh';
+      applyDefaultState();
+      return;
+    }
+    const chosen = collected.candidates[0];
+    let parsed = chosen.parsed;
+    if (parsed.storedVersion === 1) parsed = M.migrateStoredState(parsed);
+    const warnings = Boolean(parsed.draftRecovered || parsed.skippedModes > 0);
+    if (warnings) preserveRescue(chosen.raw, chosen.source);
+    state.draft = parsed.draft;
+    state.modes = parsed.modes;
+    state.activeModeId = parsed.activeModeId;
+    state.storageSavedAt = parsed.savedAt || null;
+    state.storageEventSavedAt = parsed.savedAt || null;
+    state.storageRecovery = {
+      source: chosen.source,
+      draftRecovered: Boolean(parsed.draftRecovered),
+      skippedModes: parsed.skippedModes || 0,
+    };
+    if (warnings) state.storageLoad = 'recovered';
+    else if (chosen.source === 'primary') state.storageLoad = 'loaded';
+    else if (chosen.source === 'backup') state.storageLoad = 'backup';
+    else state.storageLoad = 'legacy';
+  }
+
+  function mergeModesFromRemote(remoteModes) {
+    let changed = false;
+    (Array.isArray(remoteModes) ? remoteModes : []).forEach(function (remote) {
+      const local = state.modes.find(function (mode) { return mode.id === remote.id; });
+      if (!local) {
+        state.modes.push(M.clone(remote));
+        changed = true;
+        return;
+      }
+      if (typeof remote.updatedAt === 'string' && (!local.updatedAt || remote.updatedAt > local.updatedAt)) {
+        const before = JSON.stringify({ name: local.name, pattern: local.pattern, updatedAt: local.updatedAt });
+        local.name = remote.name;
+        local.pattern = M.clone(remote.pattern);
+        local.updatedAt = remote.updatedAt;
+        if (JSON.stringify({ name: local.name, pattern: local.pattern, updatedAt: local.updatedAt }) !== before) changed = true;
+      }
+    });
+    return changed;
+  }
+
+  function latestStoredParsedState() {
+    if (!state.storageOK || state.storageLoad === 'unreadable') return null;
+    const collected = collectStoredCandidates();
+    if (!collected.storageOK || collected.candidates.length === 0) return null;
+    return collected.candidates[0].parsed;
+  }
+
+  function refreshModesFromStorageBeforeChange() {
+    // 另一个标签页/窗口可能保存过新模式。在本窗口写入前先把对方新增或更新的模式合并进来，避免旧内存把新保存的模式覆盖掉。
+    const parsed = latestStoredParsedState();
+    if (!parsed) return;
+    if (mergeModesFromRemote(parsed.modes)) {
+      renderLibrary();
+      updateIndicators();
+    }
+  }
+
+  function handleStorageEvent(event) {
+    if (event.key !== M.STORAGE_KEY && event.key !== M.STORAGE_BACKUP_KEY) return;
+    if (!event.newValue || state.storageLoad === 'unreadable' || !state.storageOK) return;
+    let parsed = null;
+    try {
+      parsed = M.parseStoredState(event.newValue);
+    } catch (_error) {
+      parsed = null;
+    }
+    if (!parsed || parsed.draftRecovered || parsed.skippedModes > 0) return;
+    if (parsed.savedAt && state.storageEventSavedAt === parsed.savedAt) return;
+    state.storageEventSavedAt = parsed.savedAt || null;
+    const dialogsOpen = $('nameDialog').open || $('confirmDialog').open;
+    const remoteActive = parsed.activeModeId
+      ? parsed.modes.find(function (mode) { return mode.id === parsed.activeModeId; })
+      : null;
+    // 其它窗口的未保存草稿变化（例如拖动 BPM 滑块）不自动搬进本窗口，避免把本窗口变成“已修改”并妨碍后续同步；
+    // 只同步已经保存成模式的完整状态。其它情况下仍会把对方新增/更新的模式合并进模式库。
+    const remoteIsClean = Boolean(remoteActive) && M.patternsEqual(parsed.draft, remoteActive.pattern);
+    if (!state.playing && !isDirty() && !dialogsOpen && remoteIsClean) {
       state.draft = parsed.draft;
       state.modes = parsed.modes;
       state.activeModeId = parsed.activeModeId;
-    } else {
-      const initial = M.createInitialData();
-      state.draft = initial.draft;
-      state.modes = initial.modes;
-      state.activeModeId = initial.activeModeId;
+      state.storageSavedAt = parsed.savedAt || null;
+      state.completedLoops = 0;
+      state.live = previewLive(state.draft);
+      engine.updateConfig(state.draft);
+      renderAll();
+      showToast('已同步其他窗口保存的更改。', 'info', 3000);
+      return;
     }
-    state.storageOK = storageOK;
+    if (mergeModesFromRemote(parsed.modes)) {
+      renderLibrary();
+      updateIndicators();
+      showToast('已同步其他窗口保存的新模式；当前播放或草稿保持不变。', 'info', 3600);
+    }
   }
 
   function persist(options) {
     const opt = options || {};
     if (!state.storageOK) return false;
+    const savedAt = new Date().toISOString();
+    let text = '';
     try {
-      window.localStorage.setItem(M.STORAGE_KEY, JSON.stringify({
+      text = JSON.stringify({
         version: M.STORAGE_VERSION,
+        savedAt: savedAt,
         draft: state.draft,
         modes: state.modes,
         activeModeId: state.activeModeId,
-      }));
-      return true;
+      });
     } catch (_error) {
       state.storageOK = false;
-      if (!opt.silent) {
-        updateIndicators();
-        showToast('本地存储写入失败，当前更改可能无法保留；请用「导出备份」保存模式。', 'error', 5200);
-      }
+      updateIndicators();
+      if (!opt.silent) showToast('本地存储写入失败，当前更改可能无法保留；请用「导出备份」保存模式。', 'error', 5200);
       return false;
     }
+    let primaryOK = false;
+    let backupOK = false;
+    try {
+      window.localStorage.setItem(M.STORAGE_KEY, text);
+      primaryOK = true;
+    } catch (_error) {
+      // 继续尝试备份键，两个键都失败才算写入失败。
+    }
+    try {
+      window.localStorage.setItem(M.STORAGE_BACKUP_KEY, text);
+      backupOK = true;
+    } catch (_error) {
+      // 主键已成功时，备份写入失败不视为整体失败。
+    }
+    if (primaryOK || backupOK) {
+      state.storageSavedAt = savedAt;
+      state.storageLoad = 'loaded';
+      return true;
+    }
+    state.storageOK = false;
+    updateIndicators();
+    if (!opt.silent) {
+      showToast('浏览器未能把更改写入本机存储（可能是空间不足或隐私模式）。当前更改只在本次页面中有效；请立即用「导出备份」保存 JSON。', 'error', 7000);
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -458,11 +647,18 @@
   function syncPlayButton() {
     const button = $('playBtn');
     const playing = state.playing;
+    const paused = playing && state.paused;
     button.classList.toggle('is-playing', playing);
+    button.classList.toggle('is-paused', paused);
     button.setAttribute('aria-pressed', String(playing));
-    button.disabled = !engine.supported;
-    $('playBtnText').textContent = playing ? '停止练习' : '开始练习';
-    $('playIcon').innerHTML = playing ? icon('stop', 18) : icon('play', 18);
+    button.disabled = !engine.supported || state.pauseBusy || (playing && state.starting);
+    $('playBtnText').textContent = playing ? (paused ? '继续练习' : '暂停练习') : '开始练习';
+    $('playIcon').innerHTML = playing && !paused ? icon('pause', 18) : icon('play', 18);
+    const endButton = $('endBtn');
+    if (endButton) endButton.disabled = !playing;
+    document.querySelectorAll('[data-preview]').forEach(function (previewButton) {
+      previewButton.disabled = !engine.supported || paused || state.pauseBusy;
+    });
   }
 
   function syncNextRoundButton() {
@@ -470,7 +666,7 @@
     if (!button) return;
     const live = state.live;
     const total = state.draft.loopCount;
-    const canSkip = Boolean(state.playing && !state.starting && !state.awaitingFirstBeat
+    const canSkip = Boolean(state.playing && !state.paused && !state.starting && !state.awaitingFirstBeat
       && live && !live.isCountIn);
     const isLastRound = canSkip && total > 0 && live.loop >= total - 1;
     const label = isLastRound ? '完成练习' : '下一轮';
@@ -481,7 +677,9 @@
       ? (isLastRound
         ? '这是最后一轮：点击直接结束整轮练习'
         : '跳过当前轮剩余步骤，从下一轮第 1 步第 1 组第 1 拍开始')
-      : '开始练习后可用';
+      : state.playing && state.paused
+        ? '已暂停：继续练习后才能跳到下一轮'
+        : '开始练习后可用';
   }
 
   // ---------------------------------------------------------------------------
@@ -651,14 +849,18 @@
       pill.dataset.state = 'error';
       $('storageStatusText').textContent = '本地存储不可用';
       pill.title = '浏览器未允许本地存储。请使用「导出备份」保留模式。';
+    } else if (state.storageLoad === 'unreadable') {
+      pill.dataset.state = 'error';
+      $('storageStatusText').textContent = '旧数据读取失败 · 已保留原副本';
+      pill.title = '检测到本机原有数据无法读取，原始内容已另存到恢复副本且暂未被覆盖。可先导出当前备份；不要清除浏览器站点数据。';
     } else if (dirty) {
       pill.dataset.state = 'dirty';
       $('storageStatusText').textContent = active ? '草稿已自动保存' : '未保存的草稿';
-      pill.title = '当前配置已自动保存为草稿；点击「保存模式」后才会写入模式库。';
+      pill.title = '当前配置已自动保存为草稿（双副本）；点击「保存模式」后才会写入模式库。';
     } else {
       pill.dataset.state = 'ok';
       $('storageStatusText').textContent = '已保存在本机';
-      pill.title = '当前配置与模式库会自动保存在这台设备的浏览器中。';
+      pill.title = '当前配置与模式库会自动保存在这台设备的浏览器中，并保留一份备用副本。';
     }
 
     $('activeModeName').textContent = active ? active.name : M.autoModeName(state.draft);
@@ -764,8 +966,8 @@
     const loopTotal = pattern.loopCount;
     const loopIndex = Number.isInteger(live.loop) ? live.loop : 0;
     const showingBeat = state.playing && !state.starting && !state.awaitingFirstBeat;
-    const alertNow = showingBeat && !live.isCountIn && live.isReminder && beatNumber === 1;
-    const roundAlertNow = showingBeat && !live.isCountIn && live.roundAlertNow === true;
+    const alertNow = showingBeat && !state.paused && !live.isCountIn && live.isReminder && beatNumber === 1;
+    const roundAlertNow = showingBeat && !state.paused && !live.isCountIn && live.roundAlertNow === true;
     const loopProgress = loopTotal > 0
       ? `第 ${loopIndex + 1} / ${loopTotal} 轮`
       : `第 ${loopIndex + 1} 轮`;
@@ -778,7 +980,19 @@
     let cueText = '点击「开始练习」或按空格键';
     let cueHidden = false;
 
-    if (state.playing) {
+    if (state.playing && state.paused) {
+      uiState = 'paused';
+      statusText = '已暂停';
+      if (state.awaitingFirstBeat) {
+        positionText = `第 1 段 · 第 1 / ${pattern.segments[0].groups} 组 · ${loopProgress}`;
+      } else if (live.isCountIn) {
+        positionText = `预备拍 · 第 ${live.countInIndex} / ${live.countInTotal} 组`;
+      } else {
+        positionText = `第 ${live.segmentIndex + 1} 段 · 第 ${live.groupInSegment} / ${live.segmentGroups} 组 · ${loopProgress}`;
+      }
+      cueKind = 'paused';
+      cueText = '已暂停 · 点击「继续练习」从当前位置继续';
+    } else if (state.playing) {
       if (state.starting || state.awaitingFirstBeat) {
         uiState = 'starting';
         statusText = state.starting ? '正在启动音频…' : '准备第一拍…';
@@ -836,7 +1050,7 @@
       Number.isInteger(live.segmentIndex) ? live.segmentIndex : 0,
       Number.isInteger(live.groupInSegment) ? live.groupInSegment : 1
     );
-    const showStep = Boolean(stepInfo) && uiState !== 'complete' && uiState !== 'countin';
+    const showStep = Boolean(stepInfo) && uiState !== 'complete' && uiState !== 'countin' && !live.isCountIn;
     $('liveStep').hidden = !showStep;
     if (showStep) {
       $('liveStepKicker').textContent = `当前步骤 · 第 ${stepInfo.globalNumber} / ${stepInfo.totalCount} 步`;
@@ -874,13 +1088,13 @@
 
   function visualFrame() {
     rafId = null;
-    if (!engine || !engine.isScheduling()) return;
+    if (!engine || !engine.isScheduling() || engine.isPaused()) return;
     engine.drainVisual();
-    if (engine.isScheduling()) rafId = window.requestAnimationFrame(visualFrame);
+    if (engine.isScheduling() && !engine.isPaused()) rafId = window.requestAnimationFrame(visualFrame);
   }
 
   function ensureRaf() {
-    if (rafId === null) rafId = window.requestAnimationFrame(visualFrame);
+    if (rafId === null && engine && !engine.isPaused()) rafId = window.requestAnimationFrame(visualFrame);
   }
 
   function stopRaf() {
@@ -909,6 +1123,8 @@
     stopRaf();
     state.starting = false;
     state.playing = false;
+    state.paused = false;
+    state.pauseBusy = false;
     state.awaitingFirstBeat = false;
     state.completedLoops = 0;
     state.live = previewLive(state.draft);
@@ -921,6 +1137,8 @@
     stopRaf();
     state.starting = false;
     state.playing = false;
+    state.paused = false;
+    state.pauseBusy = false;
     state.awaitingFirstBeat = false;
     state.completedLoops = finalEvent && Number.isInteger(finalEvent.loop)
       ? finalEvent.loop + 1
@@ -938,6 +1156,8 @@
     if (state.playing) return;
     state.completedLoops = 0;
     state.playing = true;
+    state.paused = false;
+    state.pauseBusy = false;
     state.starting = true;
     state.awaitingFirstBeat = true;
     state.live = previewLive(state.draft);
@@ -952,21 +1172,96 @@
     }
   }
 
-  function stopPlayback() {
-    if (engine.isRunning() || engine.isScheduling()) {
-      engine.stop();
-    } else {
-      handleEngineStop();
+  async function pausePlayback() {
+    if (!state.playing || state.paused || state.pauseBusy || state.starting) return;
+    state.paused = true;
+    state.pauseBusy = true;
+    stopRaf();
+    releaseWakeLock();
+    syncPlayButton();
+    renderLive();
+    try {
+      const paused = await engine.pause();
+      if (!paused && state.playing) {
+        state.paused = false;
+        state.pauseBusy = false;
+        acquireWakeLock();
+        ensureRaf();
+        syncPlayButton();
+        renderLive();
+        return;
+      }
+    } catch (error) {
+      if (state.playing) {
+        state.paused = false;
+        state.pauseBusy = false;
+        acquireWakeLock();
+        ensureRaf();
+        syncPlayButton();
+        renderLive();
+        showToast(`暂停失败：${error && error.message ? error.message : '未知错误'}`, 'error', 4800);
+      }
+      return;
+    }
+    state.pauseBusy = false;
+    if (state.playing) {
+      syncPlayButton();
+      renderLive();
     }
   }
 
+  async function resumePlayback() {
+    if (!state.playing || !state.paused || state.pauseBusy) return;
+    state.pauseBusy = true;
+    syncPlayButton();
+    renderLive();
+    try {
+      const resumed = await engine.resume();
+      if (!resumed) {
+        state.pauseBusy = false;
+        if (state.playing) {
+          syncPlayButton();
+          renderLive();
+        }
+        return;
+      }
+    } catch (error) {
+      state.pauseBusy = false;
+      syncPlayButton();
+      renderLive();
+      if (state.playing) showToast(`继续失败：${error && error.message ? error.message : '未知错误'}`, 'error', 4800);
+      return;
+    }
+    if (!state.playing) {
+      state.pauseBusy = false;
+      return;
+    }
+    state.paused = false;
+    state.pauseBusy = false;
+    acquireWakeLock();
+    ensureRaf();
+    syncPlayButton();
+    renderLive();
+  }
+
+  function endPlayback() {
+    if (!state.playing) return;
+    if (engine.isRunning() || engine.isScheduling()) engine.stop();
+    else handleEngineStop();
+    showToast('已结束本次练习。', 'info', 2400);
+  }
+
   function togglePlayback() {
-    if (state.playing) stopPlayback();
-    else startPlayback();
+    if (state.playing) {
+      if (state.paused) resumePlayback();
+      else pausePlayback();
+    } else {
+      startPlayback();
+    }
   }
 
   function goToNextRound() {
-    if (!state.playing || state.starting || state.awaitingFirstBeat) return;
+    if (!state.playing || state.paused || state.starting || state.awaitingFirstBeat) return;
     const live = state.live;
     if (!live || live.isCountIn || !engine.isScheduling()) return;
     const currentLoop = Number.isInteger(live.loop) ? live.loop : 0;
@@ -1036,12 +1331,14 @@
 
     if (opt.deferRenderIfPointerDown && pointerDown) {
       deferredRender = true;
-      deferredToast = result === 'restarted' ? '循环结构已更新，播放已从头开始。' : null;
+      deferredToast = result === 'restarted'
+        ? (state.paused ? '循环结构已更新，继续练习后会从头开始。' : '循环结构已更新，播放已从头开始。')
+        : null;
       return;
     }
     renderAll({ focusSelector: opt.focusSelector, fallbackSelector: opt.fallbackSelector });
     if (result === 'restarted') {
-      showToast('循环结构已更新，播放已从头开始。', 'info', 2600);
+      showToast(state.paused ? '循环结构已更新，继续练习后会从头开始。' : '循环结构已更新，播放已从头开始。', 'info', 2600);
       ensureRaf();
     }
   }
@@ -1085,6 +1382,7 @@
   // ---------------------------------------------------------------------------
 
   function openNameDialog(context) {
+    refreshModesFromStorageBeforeChange();
     state.nameContext = context;
     const input = $('modeNameInput');
     $('nameError').textContent = '';
@@ -1173,6 +1471,7 @@
     event.preventDefault();
     const context = state.nameContext;
     if (!context) return;
+    refreshModesFromStorageBeforeChange();
     let normalized;
     try {
       normalized = M.validateModeName($('modeNameInput').value);
@@ -1189,17 +1488,19 @@
         existing.updatedAt = now;
         state.activeModeId = existing.id;
         closeNameDialog();
-        persist();
+        const saved = persist();
         renderAll();
-        showToast(`已保存到模式「${existing.name}」。`, 'success');
+        if (saved) showToast(`已保存到模式「${existing.name}」。`, 'success');
+        else showToast('写入本机失败：模式仍保留在当前页面中，请立即点「导出备份」保存 JSON，不要刷新或关闭页面。', 'error', 8500);
       } else {
         const mode = M.makeMode(normalized, state.draft, now);
         state.modes.push(mode);
         state.activeModeId = mode.id;
         closeNameDialog();
-        persist();
+        const saved = persist();
         renderAll();
-        showToast(`已创建模式「${mode.name}」。`, 'success');
+        if (saved) showToast(`已创建模式「${mode.name}」。`, 'success');
+        else showToast('写入本机失败：新模式仍保留在当前页面中，请立即点「导出备份」保存 JSON，不要刷新或关闭页面。', 'error', 8500);
       }
       return;
     }
@@ -1221,9 +1522,10 @@
       mode.name = normalized;
       mode.updatedAt = now;
       closeNameDialog();
-      persist();
+      const saved = persist();
       renderAll();
-      showToast('已重命名模式。', 'success');
+      if (saved) showToast('已重命名模式。', 'success');
+      else showToast('写入本机失败：重命名只在当前页面生效，请立即点「导出备份」保存 JSON。', 'error', 7600);
     }
   }
 
@@ -1278,12 +1580,14 @@
     state.tapTimes = [];
     state.completedLoops = 0;
     engine.updateConfig(state.draft);
-    persist();
+    const saved = persist();
     renderAll();
-    showToast(`已载入模式「${mode.name}」。`, 'success');
+    if (saved) showToast(`已载入模式「${mode.name}」。`, 'success');
+    else showToast('已载入模式，但浏览器未能把当前选择写入本机；请用「导出备份」留存模式。', 'error', 6200);
   }
 
   function duplicateMode(modeId) {
+    refreshModesFromStorageBeforeChange();
     const mode = state.modes.find(function (item) { return item.id === modeId; });
     if (!mode) return;
     if (state.modes.length >= M.MODES_MAX) {
@@ -1301,13 +1605,15 @@
     };
     const index = state.modes.indexOf(mode);
     state.modes.splice(index + 1, 0, copy);
-    persist();
+    const saved = persist();
     renderLibrary();
     updateIndicators();
-    showToast(`已复制为「${name}」。`, 'success');
+    if (saved) showToast(`已复制为「${name}」。`, 'success');
+    else showToast('复制未写入本机：请立即点「导出备份」保存 JSON，不要刷新或关闭页面。', 'error', 7600);
   }
 
   async function deleteModeFlow(modeId) {
+    refreshModesFromStorageBeforeChange();
     const mode = state.modes.find(function (item) { return item.id === modeId; });
     if (!mode) return;
     const active = mode.id === state.activeModeId;
@@ -1322,9 +1628,10 @@
     if (!confirmed) return;
     state.modes = state.modes.filter(function (item) { return item.id !== modeId; });
     if (state.activeModeId === modeId) state.activeModeId = null;
-    persist();
+    const saved = persist();
     renderAll();
-    showToast(`已删除模式「${mode.name}」。`, 'info');
+    if (saved) showToast(`已删除模式「${mode.name}」。`, 'info');
+    else showToast('删除未写入本机，刷新后该模式可能仍在；请检查本地存储是否可用。', 'error', 7000);
   }
 
   // ---------------------------------------------------------------------------
@@ -1357,6 +1664,7 @@
 
   async function importFromFile(file) {
     if (!file) return;
+    refreshModesFromStorageBeforeChange();
     if (file.size > 2 * 1024 * 1024) {
       showToast('文件超过 2 MB，暂时无法导入。', 'error', 4200);
       return;
@@ -1406,6 +1714,7 @@
     // ---- 播放、速度、打拍 ----
     $('playBtn').addEventListener('click', togglePlayback);
     $('nextRoundBtn').addEventListener('click', goToNextRound);
+    $('endBtn').addEventListener('click', endPlayback);
     $('bpmDown').addEventListener('click', function (event) { nudgeBpm(-1, event); });
     $('bpmUp').addEventListener('click', function (event) { nudgeBpm(1, event); });
     $('bpmSlider').addEventListener('input', function (event) { setBpm(Number(event.target.value)); });
@@ -1802,7 +2111,7 @@
       if (!(target instanceof Element)) return;
       const isTextInput = target.matches('textarea, select, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])') || target.isContentEditable;
       if (event.code === 'Space') {
-        // Space 是全局的开始 / 停止键：即使焦点停在滑杆或按钮上，也能直接控制播放。
+        // Space 是全局的开始 / 暂停 / 继续键：即使焦点停在滑杆或按钮上，也能直接控制播放。
         // 文本类输入框与下拉框保留原生的空格输入行为，按钮仍可用 Enter 激活。
         if (isTextInput) return;
         if (event.repeat) return;
@@ -1845,6 +2154,7 @@
     });
     window.addEventListener('resize', applyBeatColumns);
     document.addEventListener('visibilitychange', handleWakeVisibilityChange);
+    window.addEventListener('storage', handleStorageEvent);
   }
 
   // ---------------------------------------------------------------------------
@@ -1854,6 +2164,8 @@
   function init() {
     buildStaticControls();
     loadState();
+    const loadStatus = state.storageLoad;
+    const recovery = state.storageRecovery;
     state.live = previewLive(state.draft);
     engine = new Audio.AudioEngine({
       config: state.draft,
@@ -1865,16 +2177,35 @@
     window.PaikeDebug = { state: state, engine: engine };
     bindEvents();
     renderAll();
-    const stored = persist({ silent: true });
-    if (!stored) {
-      renderAll();
-      showToast('浏览器未允许本地存储，设置不会跨刷新保留；请用「导出备份」留存模式。', 'error', 6200);
+    if (loadStatus === 'unreadable') {
+      // 原始内容已经另存到恢复键；在用户明确改动前，不用默认数据覆盖原存储。
+      showToast('发现本机保存的数据无法读取。原始内容已留存为恢复副本，没有被覆盖；当前暂时以默认配置运行，请先不要清除浏览器数据。', 'error', 9000);
+    } else {
+      const stored = persist({ silent: true });
+      if (!stored) {
+        renderAll();
+        showToast('浏览器未允许本地存储，设置不会跨刷新保留；请用「导出备份」留存模式。', 'error', 6200);
+      } else if (loadStatus === 'recovered') {
+        showToast(`检测到本机数据部分损坏：已恢复可读取的模式${recovery && recovery.skippedModes ? `（跳过 ${recovery.skippedModes} 个损坏模式）` : ''}，原始内容已留存为恢复副本。`, 'error', 7600);
+      } else if (loadStatus === 'backup') {
+        showToast('主存储副本异常，已从备用副本恢复本机模式。', 'info', 4600);
+      } else if (loadStatus === 'legacy') {
+        showToast('已把本机旧版保存的位置升级为双副本存储，原有模式已保留。', 'info', 4200);
+      }
     }
     if (!engine.supported) {
       document.querySelectorAll('[data-preview]').forEach(function (button) { button.disabled = true; });
       showToast('当前浏览器不支持 Web Audio API，声音无法播放。请换用新版 Chrome、Edge、Firefox 或 Safari。', 'error', 8000);
     }
     registerOfflineCache();
+    if (navigator.storage && typeof navigator.storage.persist === 'function') {
+      try {
+        const persistentRequest = navigator.storage.persist();
+        if (persistentRequest && typeof persistentRequest.catch === 'function') persistentRequest.catch(function () {});
+      } catch (_error) {
+        // 浏览器不支持或拒绝持久化申请时，本地存储仍可正常使用。
+      }
+    }
   }
 
   function registerOfflineCache() {

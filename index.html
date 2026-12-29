@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f2eddf">
-  <meta name="description" content="拍刻：支持分段、组首提醒与循环次数设置的离线节拍器。48 BPM、四拍一组、每段 14 组，在第 1、7、9、12 组第一拍叠加独立提醒音，支持循环 10/20 次后自动停止。">
+  <meta name="description" content="拍刻：支持步骤名称、组提醒、每轮提醒、预计用时和有限循环的离线节拍器；可暂停、继续、直接结束或跳到下一轮。48 BPM、四拍一组、每段 14 组，第 1/7/9/12 组第一拍组提醒，每轮开始独立轮提醒，20 轮后自动停止。">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -104,11 +104,15 @@
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5 13 12l-8 5.5z" fill="currentColor" stroke="none"/><path d="M18 6v12"/></svg>
               <span id="nextRoundBtnText">下一轮</span>
             </button>
+            <button type="button" class="end-btn" id="endBtn" disabled title="结束本次练习并回到初始状态">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+              <span id="endBtnText">结束练习</span>
+            </button>
             <span class="transport-meta" id="transportMeta">整轮 14 组 × 20 轮 · 约 23 分 20 秒</span>
           </div>
 
           <div class="deck-hint" role="group" aria-label="键盘操作提示">
-            <span><kbd>Space</kbd> 开始 / 停止</span>
+            <span><kbd>Space</kbd> 开始 / 暂停 / 继续</span>
             <span><kbd>↑</kbd><kbd>↓</kbd> 调 BPM</span>
             <span><kbd>Shift</kbd> + <kbd>↑</kbd><kbd>↓</kbd> ±5</span>
           </div>

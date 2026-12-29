@@ -373,7 +373,7 @@ test('模式名称：去空白、限制 40 字、同名自动编号', () => {
   assert.equal(M.uniqueModeName('', []), '未命名模式');
 });
 
-test('本地存储 v2：读取有效状态，损坏状态返回 null，跳过坏模式', () => {
+test('本地存储 v2：读取有效状态，非法版本返回 null，跳过坏模式', () => {
   const initial = M.createInitialData('2026-01-01T00:00:00.000Z');
   const raw = JSON.stringify({ version: 2, ...initial });
   const parsed = M.parseStoredState(raw);
@@ -383,7 +383,10 @@ test('本地存储 v2：读取有效状态，损坏状态返回 null，跳过坏
   assert.deepEqual(parsed.draft, initial.draft);
   assert.equal(M.parseStoredState('{bad json'), null);
   assert.equal(M.parseStoredState({ version: 99, ...initial }), null);
-  assert.equal(M.parseStoredState({ version: 2, draft: { bpm: 1 }, modes: [] }), null);
+  const recoveredDraft = M.parseStoredState({ version: 2, draft: { bpm: 1 }, modes: [] });
+  assert.ok(recoveredDraft, '草稿损坏时仍返回可用的状态，而不是丢弃整个模式库');
+  assert.equal(recoveredDraft.draftRecovered, true);
+  assert.deepEqual(recoveredDraft.draft, M.defaultPattern());
 
   const stateWithBadModes = M.parseStoredState({
     version: 2,
@@ -400,7 +403,45 @@ test('本地存储 v2：读取有效状态，损坏状态返回 null，跳过坏
   assert.equal(stateWithBadModes.modes[0].name, '有效');
   assert.equal(stateWithBadModes.activeModeId, null);
   assert.equal(stateWithBadModes.storedVersion, 2);
+  assert.equal(stateWithBadModes.skippedModes, 2);
+  assert.equal(stateWithBadModes.draftRecovered, false);
   assert.deepEqual(M.parseStoredState({ version: 2, draft: M.defaultPattern(), modes: 'bad' }).modes, []);
+});
+
+test('存储隔离与草稿恢复：新键独立于旧键，草稿损坏时优先取当前模式', () => {
+  assert.equal(M.STORAGE_KEY, 'paike.metronome.state');
+  assert.equal(M.STORAGE_BACKUP_KEY, 'paike.metronome.state.backup');
+  assert.equal(M.LEGACY_STORAGE_KEY, 'paike.metronome.v1');
+  assert.notEqual(M.STORAGE_KEY, M.LEGACY_STORAGE_KEY);
+  const custom = M.defaultPattern();
+  custom.bpm = 66;
+  custom.loopCount = 7;
+  const raw = {
+    version: 3,
+    savedAt: '2026-12-29T04:00:00.000Z',
+    draft: { bpm: 1, segments: 'broken' },
+    activeModeId: 'mine',
+    modes: [
+      { id: 'mine', name: '我的阅读模式', pattern: custom, updatedAt: '2026-12-29T03:00:00.000Z' },
+      { id: 'bad', name: '损坏模式', pattern: { ...custom, segments: [] } },
+    ],
+  };
+  const parsed = M.parseStoredState(raw);
+  assert.equal(parsed.draftRecovered, true);
+  assert.equal(parsed.skippedModes, 1);
+  assert.equal(parsed.savedAt, '2026-12-29T04:00:00.000Z');
+  assert.equal(parsed.modes.length, 1);
+  assert.equal(parsed.modes[0].name, '我的阅读模式');
+  assert.equal(parsed.draft.bpm, 66);
+  assert.equal(parsed.draft.loopCount, 7);
+  assert.equal(parsed.activeModeId, 'mine');
+
+  const noDraft = { ...raw };
+  delete noDraft.draft;
+  const recovered = M.parseStoredState(noDraft);
+  assert.equal(recovered.draftRecovered, true);
+  assert.equal(recovered.draft.bpm, 66);
+  assert.equal(recovered.modes.length, 1);
 });
 
 test('v1 旧状态读取：缺少 loopCount 视为不限，并标记 storedVersion', () => {

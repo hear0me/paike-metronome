@@ -39,6 +39,7 @@
 
       this._running = false;
       this._scheduling = false;
+      this._paused = false;
       this._timer = null;
       this._groups = [];
       this._patternStart = 0;
@@ -63,6 +64,10 @@
 
     isScheduling() {
       return this._scheduling;
+    }
+
+    isPaused() {
+      return this._paused;
     }
 
     _ensureContext() {
@@ -172,7 +177,7 @@
     }
 
     _ensureScheduleTimer() {
-      if (!this._scheduling || this._sequenceExhausted || this._timer !== null) return;
+      if (!this._scheduling || this._paused || this._sequenceExhausted || this._timer !== null) return;
       this._timer = setInterval(() => {
         this._schedule();
       }, SCHEDULE_INTERVAL_MS);
@@ -204,6 +209,7 @@
     async start() {
       if (this._running) return this._scheduling;
       this._running = true;
+      this._paused = false;
       try {
         const ctx = this._ensureContext();
         if (ctx.state !== 'running') await ctx.resume();
@@ -222,6 +228,7 @@
     stop() {
       if (!this._running && !this._scheduling) return;
       this._running = false;
+      this._paused = false;
       this._stopScheduling();
       this._visualQueue = [];
       this._groups = [];
@@ -235,6 +242,43 @@
       this.onStop();
     }
 
+    /**
+     * 暂停：冻结音频时钟，保留已经排程的拍点与视觉队列。
+     * 继续时从同一个音频时钟位置恢复，因此不会重头开始或丢掉轮次/组/拍位置。
+     */
+    async pause() {
+      if (!this.ctx || !this._running || !this._scheduling) return false;
+      if (this._paused) return true;
+      this._paused = true;
+      this._clearScheduleTimer();
+      try {
+        await this.ctx.suspend();
+      } catch (error) {
+        this._paused = false;
+        if (this._running && this._scheduling) this._ensureScheduleTimer();
+        throw error;
+      }
+      // 如果挂起期间用户已经点了“结束练习”，保持上下文挂起，由下一次 start() 唤醒。
+      if (!this._running || !this._scheduling) return false;
+      return true;
+    }
+
+    async resume() {
+      if (!this.ctx || !this._paused) return false;
+      await this.ctx.resume();
+      if (!this._running || !this._scheduling) {
+        this._paused = false;
+        return false;
+      }
+      this._paused = false;
+      if (this._nextBeatTime > 0 && this._nextBeatTime < this.ctx.currentTime + 0.005) {
+        this._nextBeatTime = this.ctx.currentTime + START_DELAY;
+      }
+      this._schedule();
+      this._ensureScheduleTimer();
+      return true;
+    }
+
     _stopScheduling() {
       this._clearScheduleTimer();
       this._scheduling = false;
@@ -243,7 +287,7 @@
     }
 
     _schedule() {
-      if (!this._scheduling || this._sequenceExhausted || !this.ctx || this._groups.length === 0) return;
+      if (!this._scheduling || this._paused || this._sequenceExhausted || !this.ctx || this._groups.length === 0) return;
       const now = this.ctx.currentTime;
       const hidden = typeof document !== 'undefined' && document.hidden;
       const horizon = now + (hidden ? LOOKAHEAD_HIDDEN : LOOKAHEAD_VISIBLE);
@@ -375,6 +419,7 @@
       this._clearScheduleTimer();
       this._running = false;
       this._scheduling = false;
+      this._paused = false;
       this._sequenceExhausted = false;
       this._visualQueue = [];
       this._groups = [];
@@ -388,7 +433,7 @@
 
     /** 手动跳到指定轮（loopIndex 从 0 起算），跳过当前轮剩余内容。 */
     jumpToLoop(loopIndex) {
-      if (!this.ctx || !this._scheduling || !Number.isInteger(loopIndex) || loopIndex < 0) return false;
+      if (!this.ctx || !this._scheduling || this._paused || !Number.isInteger(loopIndex) || loopIndex < 0) return false;
       if (this.config.loopCount > 0 && loopIndex >= this.config.loopCount) return false;
       this._cancelScheduledNodes();
       this._visualQueue = [];
@@ -412,6 +457,7 @@
       this._visualQueue = [];
       this._running = false;
       this._scheduling = false;
+      this._paused = false;
       this._sequenceExhausted = false;
       this._groups = [];
       this._patternStart = 0;
@@ -445,6 +491,7 @@
         supported: this.supported,
         running: this._running,
         scheduling: this._scheduling,
+        paused: this._paused,
         contextState: this.ctx ? this.ctx.state : null,
         contextTime: this.ctx ? this.ctx.currentTime : null,
         nextBeatTime: this._nextBeatTime,

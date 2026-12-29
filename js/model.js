@@ -10,7 +10,11 @@
   'use strict';
 
   const APP_NAME = '拍刻';
-  const STORAGE_KEY = 'paike.metronome.v1';
+  // 新版本使用独立的存储键：旧缓存中的旧 JS 只会读写旧键，不会覆盖这里的数据。
+  const STORAGE_KEY = 'paike.metronome.state';
+  const STORAGE_BACKUP_KEY = 'paike.metronome.state.backup';
+  const LEGACY_STORAGE_KEY = 'paike.metronome.v1';
+  const RESCUE_STORAGE_KEY = 'paike.metronome.rescue';
   const STORAGE_VERSION = 3;
   const EXPORT_FORMAT = 'paike.metronome';
   const EXPORT_VERSION = 3;
@@ -429,24 +433,27 @@
       }
     }
     if (!isPlainObject(obj) || ![1, 2, STORAGE_VERSION].includes(obj.version)) return null;
-    let draft;
+    let draft = null;
+    let draftRecovered = false;
     try {
       draft = validatePattern(obj.draft);
     } catch (_error) {
-      return null;
+      draftRecovered = true;
     }
     const modes = [];
     const seenIds = new Set();
     const seenNames = new Set();
+    let skippedModes = 0;
     if (Array.isArray(obj.modes)) {
       obj.modes.slice(0, MODES_MAX).forEach(function (entry) {
-        if (!isPlainObject(entry)) return;
+        if (!isPlainObject(entry)) { skippedModes += 1; return; }
         let name;
         let pattern;
         try {
           name = validateModeName(entry.name);
           pattern = validatePattern(entry.pattern);
         } catch (_error) {
+          skippedModes += 1;
           return;
         }
         if (seenNames.has(name)) return;
@@ -464,11 +471,22 @@
     if (typeof obj.activeModeId === 'string' && modes.some(function (mode) { return mode.id === obj.activeModeId; })) {
       activeModeId = obj.activeModeId;
     }
+    // 草稿损坏时优先从当前模式或其它有效模式恢复，不连累整个模式库。
+    if (!draft) {
+      draftRecovered = true;
+      const active = activeModeId ? modes.find(function (mode) { return mode.id === activeModeId; }) : null;
+      if (active) draft = clone(active.pattern);
+      else if (modes.length > 0) draft = clone(modes[0].pattern);
+      else draft = defaultPattern();
+    }
     return {
       draft: draft,
       modes: modes,
       activeModeId: activeModeId,
       storedVersion: obj.version,
+      savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : null,
+      draftRecovered: draftRecovered,
+      skippedModes: skippedModes,
     };
   }
 
@@ -908,6 +926,9 @@
   return {
     APP_NAME: APP_NAME,
     STORAGE_KEY: STORAGE_KEY,
+    STORAGE_BACKUP_KEY: STORAGE_BACKUP_KEY,
+    LEGACY_STORAGE_KEY: LEGACY_STORAGE_KEY,
+    RESCUE_STORAGE_KEY: RESCUE_STORAGE_KEY,
     STORAGE_VERSION: STORAGE_VERSION,
     EXPORT_FORMAT: EXPORT_FORMAT,
     EXPORT_VERSION: EXPORT_VERSION,
